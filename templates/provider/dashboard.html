@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Provider dashboard | PulseLine</title>
+</head>
+<body>
+  <main>
+    <h1>{{ provider['facility_name'] }} booking inbox</h1>
+    {% if provider['verification_status'] != 'approved' %}
+      <p>Your provider profile is awaiting verification. Booking actions are available after approval.</p>
+    {% else %}
+      {% for booking in bookings %}
+      <article class="booking" data-booking-id="{{ booking['id'] }}">
+        <h2>Booking #{{ booking['id'] }}</h2>
+        <p>Patient phone: <a href="tel:{{ booking['patient_phone'] }}">{{ booking['patient_phone'] }}</a></p>
+        <p>Language: {{ booking['language']|upper }}</p>
+        <p>Symptoms: {{ booking['symptoms'] or 'Not provided' }}</p>
+        <p>Location: {{ booking['location_text'] or 'Not provided' }}</p>
+        {% if booking['preferred_tier'] %}<p>Preferred tier: {{ booking['preferred_tier']|title }}</p>{% endif %}
+        <p>Queue position: {{ booking['position'] }}</p>
+        <button type="button" data-action="claim">Claim booking</button>
+        <button type="button" data-action="pass">Pass to next hospital</button>
+        <p class="action-result" aria-live="polite"></p>
+      </article>
+      {% else %}<p>No bookings are currently offered to your facility.</p>{% endfor %}
+    {% endif %}
+    <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Log out</button></form>
+  </main>
+  <script>
+    const csrf = document.querySelector('meta[name="csrf-token"]').content;
+    document.querySelectorAll('.booking button[data-action]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const card = button.closest('.booking');
+        const id = card.dataset.bookingId;
+        const action = button.dataset.action;
+        const result = card.querySelector('.action-result');
+        for (const control of card.querySelectorAll('button')) control.disabled = true;
+        try {
+          const response = await fetch(`/provider/api/bookings/${id}/${action}`, {
+            method: 'POST',
+            headers: { 'X-CSRF-Token': csrf, 'Accept': 'application/json' }
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Request failed');
+          result.textContent = action === 'claim'
+            ? 'Booking claimed.'
+            : data.next_hospital ? `Passed on. Next facility: ${data.next_hospital}` : 'No further facilities in the queue.';
+          card.remove();
+        } catch (error) {
+          result.textContent = error.message;
+          for (const control of card.querySelectorAll('button')) control.disabled = false;
+        }
+      });
+    });
+  </script>
+</body>
+</html>

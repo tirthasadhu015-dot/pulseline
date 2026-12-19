@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider verification | PulseLine</title></head>
+<body>
+  <main>
+    <h1>Provider verification and tier audit</h1>
+    {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<p role="status" class="{{ category }}">{{ message }}</p>{% endfor %}{% endwith %}
+    {% for provider in providers %}
+    <section>
+      <h2>{{ provider['facility_name'] }}</h2>
+      <dl>
+        <dt>Provider type</dt><dd>{{ provider['provider_kind'].replace('_', ' ')|title }}</dd>
+        <dt>Facility type</dt><dd>{{ provider['facility_type']|title }}</dd>
+        <dt>Tier tag</dt><dd>{{ provider['tier']|title }}</dd>
+        <dt>Username</dt><dd>{{ provider['username'] }}</dd>
+        <dt>Verification</dt><dd>{{ provider['verification_status']|capitalize }}</dd>
+      </dl>
+      <form method="post" action="{{ url_for('admin.update_tier', provider_id=provider['id']) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Review tier
+          <select name="tier">
+            {% if provider['facility_type'] == 'government' %}<option value="government" selected>Government</option>
+            {% else %}<option value="affordable" {% if provider['tier'] == 'affordable' %}selected{% endif %}>Affordable</option><option value="private" {% if provider['tier'] == 'private' %}selected{% endif %}>Private</option>{% endif %}
+          </select>
+        </label>
+        <button type="submit">Save tier review</button>
+      </form>
+      {% if provider['verification_status'] == 'pending' %}
+      <form method="post" action="{{ url_for('admin.update_status', provider_id=provider['id']) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button name="status" value="approved" type="submit">Approve provider</button>
+        <button name="status" value="rejected" type="submit">Reject provider</button>
+      </form>
+      {% endif %}
+      <p><a href="{{ url_for('admin.provider_audit', provider_id=provider['id']) }}">View audit history</a></p>
+    </section>
+    {% else %}<p>No provider applications yet.</p>{% endfor %}
+    <form method="post" action="{{ url_for('admin.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Log out</button></form>
+  </main>
+</body>
+</html>

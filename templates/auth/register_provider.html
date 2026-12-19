@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider registration | PulseLine</title></head>
+<body>
+  <main>
+    <h1>Register as a provider</h1>
+    {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<p role="status" class="{{ category }}">{{ message }}</p>{% endfor %}{% endwith %}
+    {% set data = form|default({}) %}
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Facility or practice name <input name="facility_name" value="{{ data.get('facility_name', '') }}" required></label>
+      <label>Provider type
+        <select name="provider_kind" required>
+          <option value="">Select type</option>
+          {% for value, label in [('hospital', 'Hospital'), ('doctor', 'Doctor'), ('nursing_home', 'Nursing Home')] %}
+          <option value="{{ value }}" {% if data.get('provider_kind') == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Facility type
+        <select name="facility_type" id="facility-type" required>
+          <option value="">Select type</option>
+          <option value="government" {% if data.get('facility_type') == 'government' %}selected{% endif %}>Government</option>
+          <option value="private" {% if data.get('facility_type') == 'private' %}selected{% endif %}>Private</option>
+        </select>
+      </label>
+      <label>Routing tier
+        <select name="tier" id="tier" required>
+          <option value="">Select tier</option>
+          <option value="affordable" {% if data.get('tier') == 'affordable' %}selected{% endif %}>Affordable</option>
+          <option value="government" {% if data.get('tier') == 'government' %}selected{% endif %}>Government</option>
+          <option value="private" {% if data.get('tier') == 'private' %}selected{% endif %}>Private</option>
+        </select>
+      </label>
+      <div id="private-commission" hidden></div>
+      <label>Username <input name="username" value="{{ data.get('username', '') }}" minlength="3" maxlength="40" pattern="[A-Za-z0-9_.-]+" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" minlength="10" autocomplete="new-password" required></label>
+      <button type="submit">Submit for verification</button>
+    </form>
+    <p><a href="{{ url_for('auth.login') }}">Log in</a></p>
+  </main>
+  <script>
+    const facilityType = document.getElementById('facility-type');
+    const tier = document.getElementById('tier');
+    const commission = document.getElementById('private-commission');
+    function syncFacilityFields() {
+      const isPrivate = facilityType.value === 'private';
+      commission.hidden = !isPrivate;
+      if (isPrivate && !commission.hasChildNodes()) {
+        commission.innerHTML = '<p role="note">Private providers pay a 1–2% referral commission. This is disclosed during registration.</p>' +
+          '<label>Referral commission rate <select name="commission_rate">' +
+          '<option value="1.0">1.0%</option><option value="1.5">1.5%</option><option value="2.0">2.0%</option></select></label>';
+        const savedRate = {{ data.get('commission_rate', '1.0')|tojson }};
+        commission.querySelector('[name="commission_rate"]').value = savedRate;
+      } else if (!isPrivate) {
+        commission.replaceChildren();
+      }
+      for (const option of tier.options) {
+        if (option.value) option.disabled = facilityType.value === 'government'
+          ? option.value !== 'government'
+          : facilityType.value === 'private' && option.value === 'government';
+      }
+      if (facilityType.value === 'government') tier.value = 'government';
+      else if (facilityType.value === 'private' && tier.value === 'government') tier.value = '';
+    }
+    facilityType.addEventListener('change', syncFacilityFields);
+    syncFacilityFields();
+  </script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+PulseLine — Updates & Changelog (updates.md)
+
+Chronological log of all locked product decisions, documentation milestones, and sprint progress for PulseLine.
+
+[2026-12-19] — Sprint Planning & Documentation Lock
+
+Added
+
+prd.md: Complete Product Requirements Document covering user personas, dual-portal scope, Gnani AI voice flow, registration-only commission rules, non-functional requirements, and sprint KPIs.
+
+architecture.md: Full system topology, conditional call forwarding setup, call_id-based idempotent webhook (POST /webhooks/gnani-call), Haversine routing & priority engine, SQLite schema, and pulseline/ repository layout.
+
+design.md: UI/UX design system, accessible color tokens, multilingual typography (Noto Sans Bengali, Noto Sans Devanagari, Inter), portal layouts, voice UX script, and demo resilience states.
+
+memory.md: Single-source-of-truth project context file capturing locked product, technical, and business model decisions.
+
+rules.md: Mandatory branding, product, security, telephony, and UI/UX engineering rules.
+
+tasks.md: 7-phase implementation and GTM execution checklist.
+
+Changed / Locked Decisions
+
+Branding: Locked product name as PulseLine and removed non-product branding from all documentation and UI specifications.
+
+Hospital Priority Logic: Updated routing to be user-controlled first (preferred_tier: affordable | government | private), falling back to the default order Affordable → Government → Private only when no preference is given.
+
+Provider Commission Policy: Locked 0% commission for government hospitals and a 1–2% referral commission disclosure for private hospitals shown strictly during registration (hidden from ongoing daily dashboards).
+
+Telephony & Callback Handling: Confirmed pilot setup using Conditional Call Forwarding (busy / declined / unanswered) to Gnani AI via a virtual DID number, using call_id correlation so rotating/random outbound callback numbers never overwrite the patient's real mobile number.
+
+Next Up
+
+Begin Phase 1 & 2 (pulseline/ repository initialization, SQLite schema + seed hospitals, Flask auth & routing engine).
+
+Prepare Phase 3 (Gnani AI 3-language prompt & webhook testing).
+
+Execute 48-Hour GTM check by December 21, 2026 and 7-Day Review by December 26, 2026.
+
+
+[2026-12-19] - Full Verification Pass
+
+Verified
+
+- Repository text scan: no non-product brand-name matches remain.
+- Private referral disclosure is gated by private selection on provider registration and absent from provider dashboards.
+- Duplicate Gnani webhook coverage confirms one call and booking per call_id and preserves patient_phone separately from from_number.
+- Preference and default-tier routing, provider claim, and pass escalation are covered by automated tests.
+- Verification suite: 9 tests passed.

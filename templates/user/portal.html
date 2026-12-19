@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{{ text.title }} | PulseLine</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/user.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{{ url_for('user_portal.portal', lang=language) }}">PulseLine</a>
+    <nav aria-label="Language">
+      <label for="language-select">{{ text.language }}</label>
+      <select id="language-select" aria-label="{{ text.language }}">
+        <option value="en" {% if language == 'en' %}selected{% endif %}>English</option>
+        <option value="bn" {% if language == 'bn' %}selected{% endif %}>বাংলা</option>
+        <option value="hi" {% if language == 'hi' %}selected{% endif %}>हिन्दी</option>
+      </select>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="page-title">
+      <p class="eyebrow">PulseLine</p>
+      <h1 id="page-title">{{ text.title }}</h1>
+      <p>{{ text.search_title }}</p>
+    </section>
+
+    <section class="panel" aria-labelledby="search-title">
+      <h2 id="search-title">{{ text.search_title }}</h2>
+      <form method="get" action="{{ url_for('user_portal.portal') }}" class="search-grid">
+        <input type="hidden" name="lang" value="{{ language }}">
+        <label>{{ text.location }}
+          <input name="location" value="{{ location }}" placeholder="{{ text.location_placeholder }}" maxlength="500" required>
+        </label>
+        <label>{{ text.symptoms }}
+          <input name="symptoms" value="{{ symptoms }}" placeholder="{{ text.symptoms_placeholder }}" maxlength="1000">
+        </label>
+        <label>{{ text.preferred_tier }}
+          <select name="preferred_tier">
+            <option value="" {% if not preferred_tier %}selected{% endif %}>{{ text.any_tier }}</option>
+            <option value="affordable" {% if preferred_tier == 'affordable' %}selected{% endif %}>{{ text.affordable }}</option>
+            <option value="government" {% if preferred_tier == 'government' %}selected{% endif %}>{{ text.government }}</option>
+            <option value="private" {% if preferred_tier == 'private' %}selected{% endif %}>{{ text.private }}</option>
+          </select>
+        </label>
+        <button type="submit" class="primary">{{ text.search }}</button>
+      </form>
+    </section>
+
+    <section class="panel" aria-labelledby="comparison-title">
+      <h2 id="comparison-title">{{ text.compare }}</h2>
+      {% if facilities %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>{{ text.facility }}</th><th>{{ text.tier }}</th><th>{{ text.distance }}</th><th>{{ text.phone }}</th></tr></thead>
+          <tbody>
+          {% for facility in facilities %}
+            <tr>
+              <td>{{ facility.name }}</td>
+              <td>{{ facility.tier|title }}</td>
+              <td>{{ '%.1f'|format(facility.distance_km) }} km</td>
+              <td>{% if facility.phone %}<a href="tel:{{ facility.phone }}">{{ facility.phone }}</a>{% else %}—{% endif %}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="muted">{{ text.empty }}</p>{% endif %}
+    </section>
+
+    <section class="panel callback-panel" aria-labelledby="callback-title">
+      <h2 id="callback-title">{{ text.request_callback }}</h2>
+      <form id="call-request-form">
+        <input type="hidden" name="call_id" id="call-id">
+        <input type="hidden" name="language" value="{{ language }}">
+        <label>{{ text.patient_phone }}
+          <input name="patient_phone" type="tel" autocomplete="tel" maxlength="40" required>
+        </label>
+        <label>{{ text.location }}
+          <input name="location_text" value="{{ location }}" maxlength="500" required>
+        </label>
+        <label>{{ text.symptoms }}
+          <textarea name="symptoms" rows="3" maxlength="4000">{{ symptoms }}</textarea>
+        </label>
+        <label>{{ text.preferred_tier }}
+          <select name="preferred_tier">
+            <option value="">{{ text.any_tier }}</option>
+            <option value="affordable" {% if preferred_tier == 'affordable' %}selected{% endif %}>{{ text.affordable }}</option>
+            <option value="government" {% if preferred_tier == 'government' %}selected{% endif %}>{{ text.government }}</option>
+            <option value="private" {% if preferred_tier == 'private' %}selected{% endif %}>{{ text.private }}</option>
+          </select>
+        </label>
+
+        <fieldset class="voice-tools">
+          <legend>{{ text.voice_title }}</legend>
+          <label class="inline-choice"><input type="radio" name="voice-mode" value="browser" checked> {{ text.browser_voice }}</label>
+          <label class="inline-choice"><input type="radio" name="voice-mode" value="llm"> {{ text.llm_voice }}</label>
+          <button type="button" id="start-voice">{{ text.start_voice }}</button>
+          <label>{{ text.transcript }}
+            <textarea id="voice-transcript" rows="2" maxlength="4000"></textarea>
+          </label>
+          <button type="button" id="process-transcript">{{ text.process_transcript }}</button>
+          <p id="voice-status" class="muted" aria-live="polite"></p>
+        </fieldset>
+        <button type="submit" class="primary">{{ text.callback_button }}</button>
+        <p id="request-status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section class="helpline" aria-labelledby="helpline-title">
+      <div><h2 id="helpline-title">{{ text.helpline }}</h2><p>{{ text.mapping }}</p></div>
+      {% if pilot_helpline %}<a class="helpline-number" href="tel:{{ pilot_helpline }}">{{ pilot_helpline }}</a>
+      {% else %}<span class="helpline-number">{{ text.pilot_unconfigured }}</span>{% endif %}
+    </section>
+
+    <section class="panel future-panel" aria-labelledby="future-tab-label">
+      <div role="tablist" aria-label="Future plans">
+        <button type="button" role="tab" id="future-tab" aria-controls="future-panel" aria-selected="false">{{ text.future_tab }}</button>
+      </div>
+      <div id="future-panel" role="tabpanel" aria-labelledby="future-tab" hidden>
+        <h2>{{ text.future_heading }}</h2>
+        <p>{{ text.future_intro }}</p>
+        <ul><li>{{ text.prealerts }}</li><li>{{ text.followups }}</li><li>{{ text.referrals }}</li></ul>
+      </div>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='js/user_portal.js') }}" defer></script>
+</body>
+</html>

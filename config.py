@@ -1,0 +1,28 @@
+"""Environment-backed application configuration for PulseLine."""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+BASE_DIR = Path(__file__).resolve().parent
+
+
+class Config:
+    SECRET_KEY = os.getenv("FLASK_SECRET_KEY", "development-only-change-me")
+    DATABASE_PATH = os.getenv(
+        "DATABASE_PATH", str(BASE_DIR / "instance" / "pulseline.sqlite3")
+    )
+    DEBUG = os.getenv("FLASK_DEBUG", "false").strip().lower() in {"1", "true", "yes"}
+    ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "")
+    ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+    GNANI_WEBHOOK_SECRET = os.getenv("GNANI_WEBHOOK_SECRET", "")
+    LLM_FALLBACK_URL = os.getenv("LLM_FALLBACK_URL", "")
+    LLM_FALLBACK_API_KEY = os.getenv("LLM_FALLBACK_API_KEY", "")
+    PILOT_HELPLINE = os.getenv("PILOT_HELPLINE", "")
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    SESSION_COOKIE_SECURE = not DEBUG
+    MAX_CONTENT_LENGTH = 1024 * 1024
