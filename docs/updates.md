@@ -46,3 +46,16 @@ Verified
 - Duplicate Gnani webhook coverage confirms one call and booking per call_id and preserves patient_phone separately from from_number.
 - Preference and default-tier routing, provider claim, and pass escalation are covered by automated tests.
 - Verification suite: 9 tests passed.
+
+[2026-12-20] - MVP Completion
+
+Added
+
+- Demo Mode helper gated by `DEMO_MODE=true`, with Bengali, Hindi, and English sample calls inserted into the provider queue and visibly marked as simulated.
+- Demo endpoint safeguards: disabled-mode rejection, approved-provider check, CSRF validation, and sample-only contact data.
+
+Verified
+
+- Full automated suite: 12 tests passed, covering Demo Mode gating and injection, claim/pass escalation, idempotent webhooks, routing preferences and fallback, registration disclosure, and portal link/form/static asset resolution.
+- JavaScript syntax checks passed for inline and static scripts. Internal links, form actions, and static asset routes resolved in Flask's test client.
+- Headless browser runtime verification could not be run because Playwright's browser driver could not start in the restricted Windows environment.

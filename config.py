@@ -11,7 +11,10 @@ BASE_DIR = Path(__file__).resolve().parent
 
 
 class Config:
-    SECRET_KEY = os.getenv("FLASK_SECRET_KEY", "development-only-change-me")
+    SECRET_KEY = os.getenv("SECRET_KEY") or os.getenv(
+        "FLASK_SECRET_KEY", "development-only-change-me"
+    )
+    PORT = int(os.getenv("PORT", "5000"))
     DATABASE_PATH = os.getenv(
         "DATABASE_PATH", str(BASE_DIR / "instance" / "pulseline.sqlite3")
     )
@@ -22,6 +25,7 @@ class Config:
     LLM_FALLBACK_URL = os.getenv("LLM_FALLBACK_URL", "")
     LLM_FALLBACK_API_KEY = os.getenv("LLM_FALLBACK_API_KEY", "")
     PILOT_HELPLINE = os.getenv("PILOT_HELPLINE", "")
+    DEMO_MODE = os.getenv("DEMO_MODE", "false").strip().lower() in {"1", "true", "yes"}
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     SESSION_COOKIE_SECURE = not DEBUG

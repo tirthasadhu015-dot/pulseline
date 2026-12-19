@@ -1,7 +1,18 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
+**/__pycache__/
 *.py[codz]
 *$py.class
+
+# Local secrets, credentials, and databases
+.env
+.env.*
+!.env.example
+.codex/
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
 
 # C extensions
 *.so
@@ -153,6 +164,7 @@ activemq-data/
 .env
 .envrc
 .venv
+.venv/
 env/
 venv/
 ENV/

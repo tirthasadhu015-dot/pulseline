@@ -43,6 +43,7 @@ TEXT = {
         "patient_phone": "Your phone number",
         "callback_button": "Request a call back",
         "helpline": "Pilot helpline",
+        "helpline_caption": "No internet needed? Dial the pilot line for 3-language voice support.",
         "mapping": "This pilot number maps to a future 1800 toll-free helpline.",
         "voice_title": "Voice input for stage demos",
         "browser_voice": "Browser speech recognition",
@@ -84,6 +85,7 @@ TEXT = {
         "patient_phone": "আপনার ফোন নম্বর",
         "callback_button": "ফোন কলের অনুরোধ করুন",
         "helpline": "পাইলট হেল্পলাইন",
+        "helpline_caption": "ইন্টারনেট নেই? তিন ভাষার ভয়েস সহায়তার জন্য পাইলট নম্বরে কল করুন।",
         "mapping": "এই পাইলট নম্বরটি ভবিষ্যতের ১৮০০ টোল-ফ্রি হেল্পলাইনে যুক্ত হবে।",
         "voice_title": "ডেমোর জন্য ভয়েস ইনপুট",
         "browser_voice": "ব্রাউজার স্পিচ রিকগনিশন",
@@ -125,6 +127,7 @@ TEXT = {
         "patient_phone": "आपका फ़ोन नंबर",
         "callback_button": "वापसी कॉल का अनुरोध करें",
         "helpline": "पायलट हेल्पलाइन",
+        "helpline_caption": "इंटरनेट नहीं है? तीन भाषाओं में आवाज़ सहायता के लिए पायलट नंबर पर कॉल करें।",
         "mapping": "यह पायलट नंबर भविष्य की 1800 टोल-फ़्री हेल्पलाइन से जोड़ा जाएगा।",
         "voice_title": "डेमो के लिए आवाज़ इनपुट",
         "browser_voice": "ब्राउज़र स्पीच रिकग्निशन",
@@ -202,6 +205,7 @@ def call_request():
     call_id = str(payload.get("call_id") or uuid4())
     webhook_payload = {
         "call_id": call_id,
+        "channel": "web",
         "patient_phone": payload.get("patient_phone", ""),
         "from_number": "",
         "seat_confirmed": "yes",

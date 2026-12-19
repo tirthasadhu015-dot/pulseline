@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider registration | PulseLine</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider registration | PulseLine</title><link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}"></head>
 <body>
   <main>
     <h1>Register as a provider</h1>
@@ -45,15 +45,16 @@
     const commission = document.getElementById('private-commission');
     function syncFacilityFields() {
       const isPrivate = facilityType.value === 'private';
-      commission.hidden = !isPrivate;
-      if (isPrivate && !commission.hasChildNodes()) {
-        commission.innerHTML = '<p role="note">Private providers pay a 1–2% referral commission. This is disclosed during registration.</p>' +
+      commission.hidden = !isPrivate && facilityType.value !== 'government';
+      commission.replaceChildren();
+      if (isPrivate) {
+        commission.innerHTML = '<p class="commission-notice" role="note">Referral Commission Notice: A 1–2% referral commission applies to confirmed patients routed through PulseLine.</p>' +
           '<label>Referral commission rate <select name="commission_rate">' +
           '<option value="1.0">1.0%</option><option value="1.5">1.5%</option><option value="2.0">2.0%</option></select></label>';
         const savedRate = {{ data.get('commission_rate', '1.0')|tojson }};
         commission.querySelector('[name="commission_rate"]').value = savedRate;
-      } else if (!isPrivate) {
-        commission.replaceChildren();
+      } else if (facilityType.value === 'government') {
+        commission.innerHTML = '<p class="government-notice" role="note">0% commission for Government facilities.</p>';
       }
       for (const option of tier.options) {
         if (option.value) option.disabled = facilityType.value === 'government'

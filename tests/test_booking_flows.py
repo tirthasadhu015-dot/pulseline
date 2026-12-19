@@ -1,9 +1,42 @@
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
+import shutil
+import subprocess
 from unittest.mock import patch
 from uuid import uuid4
 
 from app import create_app
+
+
+class PageElements(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+        self.forms = []
+        self.buttons = []
+        self.scripts = []
+        self._script = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "a" and attrs.get("href"):
+            self.links.append(attrs["href"])
+        elif tag == "form":
+            self.forms.append((attrs.get("action", ""), attrs.get("method", "get").upper()))
+        elif tag == "button":
+            self.buttons.append(attrs)
+        elif tag == "script":
+            self._script = []
+
+    def handle_data(self, data):
+        if self._script is not None:
+            self._script.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._script is not None:
+            self.scripts.append("".join(self._script))
+            self._script = None
 
 
 class TestConfig:
@@ -17,6 +50,7 @@ class TestConfig:
     LLM_FALLBACK_URL = ""
     LLM_FALLBACK_API_KEY = ""
     PILOT_HELPLINE = ""
+    DEMO_MODE = False
 
 
 class BookingFlowTests(unittest.TestCase):
@@ -142,9 +176,13 @@ class BookingFlowTests(unittest.TestCase):
         booking_id = response.get_json()["booking_id"]
 
         headers = self._provider_client(self.provider_ids[0])
+        pending_dashboard = self.client.get("/provider/dashboard")
+        self.assertIn(b"status-pending_claim", pending_dashboard.data)
         passed = self.client.post(f"/provider/api/bookings/{booking_id}/pass", headers=headers)
         self.assertEqual(passed.status_code, 200)
         self.assertEqual(passed.get_json()["next_hospital"], "Affordable Far")
+        passed_dashboard = self.client.get("/provider/dashboard")
+        self.assertIn(b"status-passed", passed_dashboard.data)
 
         self._provider_client(self.provider_ids[1])
         dashboard = self.client.get("/provider/dashboard")
@@ -153,6 +191,8 @@ class BookingFlowTests(unittest.TestCase):
         claimed = self.client.post(f"/provider/api/bookings/{booking_id}/claim", headers=headers)
         self.assertEqual(claimed.status_code, 200)
         self.assertEqual(claimed.get_json()["status"], "claimed")
+        claimed_dashboard = self.client.get("/provider/dashboard")
+        self.assertIn(b"status-claimed", claimed_dashboard.data)
 
     def test_provider_can_claim_current_offer(self):
         response = self._post_call("claim-flow")
@@ -161,12 +201,199 @@ class BookingFlowTests(unittest.TestCase):
         claimed = self.client.post(f"/provider/api/bookings/{booking_id}/claim", headers=headers)
         self.assertEqual(claimed.status_code, 200)
         self.assertEqual(claimed.get_json()["status"], "claimed")
+        completed = self.client.post(f"/provider/api/bookings/{booking_id}/complete", headers=headers)
+        self.assertEqual(completed.status_code, 200)
+        self.assertEqual(completed.get_json()["status"], "completed")
+        dashboard = self.client.get("/provider/dashboard")
+        self.assertIn(b"status-completed", dashboard.data)
 
     def test_provider_dashboard_does_not_repeat_commission_disclosure(self):
         self._provider_client(self.provider_ids[0])
         response = self.client.get("/provider/dashboard")
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("commission", response.get_data(as_text=True).lower())
+
+    def test_admin_dashboard_role_protection_verification_and_tier_audit(self):
+        self.assertEqual(self.client.get("/admin/dashboard").status_code, 302)
+        with self.client.session_transaction() as session:
+            session.clear()
+            session["account_type"] = "admin"
+            session["admin_username"] = "test-admin"
+            session["_csrf_token"] = "csrf-test-token"
+
+        dashboard = self.client.get("/admin/dashboard")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn(b"Facility verification and tier audit", dashboard.data)
+        for tier in (b"Affordable", b"Government", b"Private"):
+            self.assertIn(tier, dashboard.data)
+
+        with self.app.app_context():
+            from db.connection import get_db
+
+            db = get_db()
+            db.execute(
+                "UPDATE providers SET verification_status = 'pending' WHERE id = ?",
+                (self.provider_ids[0],),
+            )
+            db.commit()
+
+        response = self.client.post(
+            f"/api/providers/{self.provider_ids[0]}/verify",
+            json={"status": "approved"},
+            headers={"X-CSRF-Token": "csrf-test-token"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["status"], "approved")
+        with self.app.app_context():
+            from db.connection import get_db
+
+            db = get_db()
+            self.assertEqual(
+                db.execute("SELECT verification_status FROM providers WHERE id = ?", (self.provider_ids[0],)).fetchone()[0],
+                "approved",
+            )
+            self.assertEqual(
+                db.execute("SELECT action FROM provider_audit_logs WHERE provider_id = ? ORDER BY id DESC LIMIT 1", (self.provider_ids[0],)).fetchone()[0],
+                "approved",
+            )
+
+    def test_demo_helper_is_hidden_and_blocked_when_disabled(self):
+        headers = self._provider_client(self.provider_ids[0])
+        dashboard = self.client.get("/provider/dashboard")
+        self.assertNotIn(b"Stage demo helper", dashboard.data)
+        response = self.client.post(
+            "/provider/api/demo/pending-claim", json={"language": "bn"}, headers=headers
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_demo_helper_adds_one_localized_pending_call_and_uses_pass_queue(self):
+        self.app.config["DEMO_MODE"] = True
+        headers = self._provider_client(self.provider_ids[0])
+        dashboard = self.client.get("/provider/dashboard")
+        self.assertIn(b"Stage demo helper", dashboard.data)
+
+        created = {}
+        for language in ("bn", "hi", "en"):
+            response = self.client.post(
+                "/provider/api/demo/pending-claim",
+                json={"language": language},
+                headers=headers,
+            )
+            self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
+            body = response.get_json()
+            self.assertEqual(body["status"], "pending_claim")
+            self.assertEqual(body["channel"], "demo")
+            created[language] = body["booking_id"]
+            count = self.client.get("/provider/dashboard")
+            self.assertIn(str(body["booking_id"]).encode(), count.data)
+
+        with self.app.app_context():
+            from db.connection import get_db
+
+            db = get_db()
+            rows = db.execute(
+                "SELECT channel, language, patient_phone FROM bookings WHERE channel = 'demo' ORDER BY id"
+            ).fetchall()
+            self.assertEqual([row["language"] for row in rows], ["bn", "hi", "en"])
+            self.assertTrue(all(row["patient_phone"] == "DEMO-NOT-CALLABLE" for row in rows))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM calls WHERE channel = 'demo'").fetchone()[0], 3)
+
+        passed = self.client.post(
+            f"/provider/api/bookings/{created['bn']}/pass", headers=headers
+        )
+        self.assertEqual(passed.status_code, 200)
+        self.assertEqual(passed.get_json()["next_hospital"], "Affordable Far")
+
+    def test_portal_links_forms_static_assets_and_scripts_resolve(self):
+        self.app.config["DEMO_MODE"] = True
+        parsed_pages = []
+        public_paths = (
+            "/",
+            "/user/portal",
+            "/auth/login",
+            "/auth/register/user",
+            "/auth/register/provider",
+            "/admin/login",
+        )
+        for path in public_paths:
+            response = self.client.get(path, follow_redirects=True)
+            self.assertEqual(response.status_code, 200, path)
+            page = PageElements()
+            page.feed(response.get_data(as_text=True))
+            parsed_pages.append((path, page))
+
+        self._provider_client(self.provider_ids[0])
+        provider_response = self.client.get("/provider/dashboard")
+        self.assertEqual(provider_response.status_code, 200)
+        provider_page = PageElements()
+        provider_page.feed(provider_response.get_data(as_text=True))
+        parsed_pages.append(("/provider/dashboard", provider_page))
+
+        with self.client.session_transaction() as session:
+            session.clear()
+            session["account_type"] = "admin"
+            session["admin_username"] = "test-admin"
+        admin_path = "/admin/providers"
+        admin_response = self.client.get(admin_path)
+        self.assertEqual(admin_response.status_code, 200)
+        admin_page = PageElements()
+        admin_page.feed(admin_response.get_data(as_text=True))
+        parsed_pages.append((admin_path, admin_page))
+        audit_path = f"/admin/providers/{self.provider_ids[0]}/audit"
+        audit_response = self.client.get(audit_path)
+        self.assertEqual(audit_response.status_code, 200)
+        audit_page = PageElements()
+        audit_page.feed(audit_response.get_data(as_text=True))
+        parsed_pages.append((audit_path, audit_page))
+
+        adapter = self.app.url_map.bind("localhost")
+        node = shutil.which("node")
+        for current_path, page in parsed_pages:
+            for href in page.links:
+                if href.startswith(("#", "mailto:", "tel:", "https://", "http://")):
+                    continue
+                response = self.client.get(href, follow_redirects=True)
+                self.assertEqual(response.status_code, 200, f"Link from {current_path}: {href}")
+            for action, method in page.forms:
+                adapter.match(action or current_path, method=method)
+            for button in page.buttons:
+                action = button.get("data-action")
+                if action:
+                    adapter.match(f"/provider/api/bookings/1/{action}", method="POST")
+            if node:
+                for script in page.scripts:
+                    if script.strip():
+                        checked = subprocess.run(
+                            [node, "--check", "-"], input=script, text=True,
+                            encoding="utf-8", capture_output=True,
+                        )
+                        self.assertEqual(checked.returncode, 0, checked.stderr)
+
+        for path in (
+            "/provider/api/demo/pending-claim",
+            "/provider/api/bookings/1/claim",
+            "/provider/api/bookings/1/pass",
+            "/provider/api/bookings/1/complete",
+            "/user/api/call-request",
+            "/user/api/voice-assist",
+        ):
+            adapter.match(path, method="POST")
+
+        for asset in ("css/portals.css", "css/user.css", "js/user_portal.js"):
+            response = self.client.get(f"/static/{asset}")
+            try:
+                self.assertEqual(response.status_code, 200, asset)
+                if node and asset.endswith(".js"):
+                    checked = subprocess.run(
+                        [node, "--check", "-"],
+                        input=response.get_data(as_text=True),
+                        text=True,
+                        encoding="utf-8",
+                        capture_output=True,
+                    )
+                    self.assertEqual(checked.returncode, 0, checked.stderr)
+            finally:
+                response.close()
 
 
 if __name__ == "__main__":

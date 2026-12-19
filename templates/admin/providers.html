@@ -1,19 +1,20 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider verification | PulseLine</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider verification | PulseLine</title><link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}"></head>
 <body>
   <main>
     <h1>Provider verification and tier audit</h1>
     {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<p role="status" class="{{ category }}">{{ message }}</p>{% endfor %}{% endwith %}
     {% for provider in providers %}
-    <section>
+    <section class="admin-card">
       <h2>{{ provider['facility_name'] }}</h2>
       <dl>
         <dt>Provider type</dt><dd>{{ provider['provider_kind'].replace('_', ' ')|title }}</dd>
         <dt>Facility type</dt><dd>{{ provider['facility_type']|title }}</dd>
         <dt>Tier tag</dt><dd>{{ provider['tier']|title }}</dd>
+        <dt>Commission rate</dt><dd>{{ '%.1f'|format(provider['commission_rate']) }}%</dd>
         <dt>Username</dt><dd>{{ provider['username'] }}</dd>
-        <dt>Verification</dt><dd>{{ provider['verification_status']|capitalize }}</dd>
+        <dt>Verification</dt><dd><span class="status-badge status-{{ provider['verification_status'] }}">{{ provider['verification_status']|capitalize }}</span></dd>
       </dl>
       <form method="post" action="{{ url_for('admin.update_tier', provider_id=provider['id']) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

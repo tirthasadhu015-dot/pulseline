@@ -30,6 +30,7 @@ def init_db() -> None:
     # Keep databases created from the earlier schema usable during this rollout.
     call_columns = {row[1] for row in connection.execute("PRAGMA table_info(calls)")}
     for column, declaration in (
+        ("channel", "TEXT NOT NULL DEFAULT 'voice'"),
         ("patient_phone", "TEXT"),
         ("from_number", "TEXT"),
         ("seat_confirmed", "TEXT"),
@@ -46,4 +47,14 @@ def init_db() -> None:
         connection.execute(
             "ALTER TABLE hospitals ADD COLUMN provider_id INTEGER REFERENCES providers(id)"
         )
+    candidate_columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(booking_candidates)")
+    }
+    if "completed_at" not in candidate_columns:
+        connection.execute("ALTER TABLE booking_candidates ADD COLUMN completed_at TEXT")
+    booking_columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(bookings)")
+    }
+    if "channel" not in booking_columns:
+        connection.execute("ALTER TABLE bookings ADD COLUMN channel TEXT NOT NULL DEFAULT 'voice'")
     connection.commit()

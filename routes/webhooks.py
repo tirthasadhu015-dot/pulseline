@@ -23,7 +23,9 @@ def gnani_call():
     if not isinstance(payload, dict):
         return jsonify(error="request body must be a JSON object"), 400
     try:
-        result = process_gnani_call(get_db(), payload)
+        call_payload = dict(payload)
+        call_payload["channel"] = "voice"
+        result = process_gnani_call(get_db(), call_payload)
     except ValueError as error:
         return jsonify(error=str(error)), 400
     return jsonify(result), 200

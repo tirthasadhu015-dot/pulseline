@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Admin dashboard | PulseLine</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}">
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">PulseLine Admin Portal</p>
+      <h1>Facility verification and tier audit</h1>
+      <p>Review provider applications, confirm facility tier tags, and monitor booking activity.</p>
+    </header>
+
+    <section class="admin-grid" aria-label="Referral activity summary">
+      <article class="admin-card"><h2>Pending providers</h2><p>{{ metrics.pending }}</p></article>
+      <article class="admin-card"><h2>Approved providers</h2><p>{{ metrics.approved }}</p></article>
+      <article class="admin-card"><h2>Total bookings</h2><p>{{ metrics.bookings }}</p></article>
+      <article class="admin-card"><h2>Claimed bookings</h2><p>{{ metrics.claimed }}</p></article>
+    </section>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}<p role="status" class="flash-{{ category }}">{{ message }}</p>{% endfor %}
+    {% endwith %}
+
+    <section aria-labelledby="facilities-title">
+      <h2 id="facilities-title">Facilities and provider applications</h2>
+      {% for provider in providers %}
+        <article class="admin-card">
+          <header>
+            <h3>{{ provider['facility_name'] }}</h3>
+            <span class="status-badge status-{{ provider['verification_status'] }}">{{ provider['verification_status']|capitalize }}</span>
+          </header>
+          <dl>
+            <dt>Provider type</dt><dd>{{ provider['provider_kind'].replace('_', ' ')|title }}</dd>
+            <dt>Facility type</dt><dd>{{ provider['facility_type']|title }}</dd>
+            <dt>Tier tag</dt><dd><span class="tier-badge tier-{{ provider['tier'] }}">{{ provider['tier']|title }}</span></dd>
+            <dt>Commission rate</dt><dd>{{ '%.1f'|format(provider['commission_rate']) }}%</dd>
+            <dt>Username</dt><dd>{{ provider['username'] }}</dd>
+          </dl>
+
+          <form method="post" action="{{ url_for('admin.update_tier', provider_id=provider['id']) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label for="tier-{{ provider['id'] }}">Audit tier tag</label>
+            <select id="tier-{{ provider['id'] }}" name="tier">
+              {% if provider['facility_type'] == 'government' %}
+                <option value="government" selected>Government</option>
+              {% else %}
+                <option value="affordable" {% if provider['tier'] == 'affordable' %}selected{% endif %}>Affordable</option>
+                <option value="private" {% if provider['tier'] == 'private' %}selected{% endif %}>Private</option>
+              {% endif %}
+            </select>
+            <button type="submit">Save tier review</button>
+          </form>
+
+          {% if provider['verification_status'] == 'pending' %}
+            <form method="post" action="{{ url_for('admin.update_status', provider_id=provider['id']) }}" class="form-actions">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="primary" name="status" value="approved" type="submit">Verify and approve</button>
+              <button name="status" value="rejected" type="submit">Reject application</button>
+            </form>
+          {% endif %}
+          <p><a href="{{ url_for('admin.provider_audit', provider_id=provider['id']) }}">View audit history</a></p>
+        </article>
+      {% else %}
+        <p>No provider applications yet.</p>
+      {% endfor %}
+    </section>
+
+    <form method="post" action="{{ url_for('admin.logout') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit">Log out</button>
+    </form>
+  </main>
+</body>
+</html>

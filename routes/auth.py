@@ -147,7 +147,7 @@ def login():
         session["account_id"] = account["id"]
         if account_type == "provider":
             session["verification_status"] = account["verification_status"]
-            return redirect(url_for("auth.provider_dashboard"))
+            return redirect(url_for("provider_portal.dashboard"))
         return redirect(url_for("auth.user_dashboard"))
     return render_template("auth/login.html")
 
@@ -156,13 +156,7 @@ def login():
 def provider_dashboard():
     if session.get("account_type") != "provider":
         return redirect(url_for("auth.login"))
-    provider = get_db().execute(
-        "SELECT * FROM providers WHERE id = ?", (session["account_id"],)
-    ).fetchone()
-    if provider is None:
-        session.clear()
-        return redirect(url_for("auth.login"))
-    return render_template("auth/provider_dashboard.html", provider=provider)
+    return redirect(url_for("provider_portal.dashboard"))
 
 
 @auth_bp.get("/user/dashboard")

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS hospitals (
 
 CREATE TABLE IF NOT EXISTS calls (
     call_id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL DEFAULT 'voice' CHECK (channel IN ('voice', 'web', 'demo')),
     patient_mobile TEXT,
     patient_phone TEXT,
     from_number TEXT,
@@ -83,6 +84,7 @@ CREATE TABLE IF NOT EXISTS call_hospital_matches (
 CREATE TABLE IF NOT EXISTS bookings (
     id INTEGER PRIMARY KEY,
     call_id TEXT NOT NULL UNIQUE REFERENCES calls(call_id) ON DELETE CASCADE,
+    channel TEXT NOT NULL DEFAULT 'voice' CHECK (channel IN ('voice', 'web', 'demo')),
     patient_phone TEXT NOT NULL,
     language TEXT NOT NULL CHECK (language IN ('bn', 'hi', 'en')),
     symptoms TEXT NOT NULL DEFAULT '',
@@ -104,6 +106,7 @@ CREATE TABLE IF NOT EXISTS booking_candidates (
     distance_km REAL NOT NULL CHECK (distance_km >= 0),
     status TEXT NOT NULL DEFAULT 'waiting'
         CHECK (status IN ('waiting', 'offered', 'claimed', 'passed')),
+    completed_at TEXT,
     PRIMARY KEY (booking_id, hospital_id),
     UNIQUE (booking_id, position)
 );

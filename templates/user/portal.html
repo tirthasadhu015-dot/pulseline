@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{{ text.title }} | PulseLine</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/user.css') }}">
 </head>
 <body>
@@ -25,6 +26,12 @@
       <p class="eyebrow">PulseLine</p>
       <h1 id="page-title">{{ text.title }}</h1>
       <p>{{ text.search_title }}</p>
+    </section>
+
+    <section class="helpline" aria-labelledby="helpline-title">
+      <div><h2 id="helpline-title">{{ text.helpline }}</h2><p>{{ text.helpline_caption }}</p><p>{{ text.mapping }}</p></div>
+      {% if pilot_helpline %}<a class="helpline-number" href="tel:{{ pilot_helpline }}">{{ pilot_helpline }}</a>
+      {% else %}<span class="helpline-number">{{ text.pilot_unconfigured }}</span>{% endif %}
     </section>
 
     <section class="panel" aria-labelledby="search-title">
@@ -59,7 +66,7 @@
           {% for facility in facilities %}
             <tr>
               <td>{{ facility.name }}</td>
-              <td>{{ facility.tier|title }}</td>
+              <td><span class="tier-badge tier-{{ facility.tier }}">{{ text[facility.tier] }}</span></td>
               <td>{{ '%.1f'|format(facility.distance_km) }} km</td>
               <td>{% if facility.phone %}<a href="tel:{{ facility.phone }}">{{ facility.phone }}</a>{% else %}—{% endif %}</td>
             </tr>
@@ -107,12 +114,6 @@
         <button type="submit" class="primary">{{ text.callback_button }}</button>
         <p id="request-status" role="status" aria-live="polite"></p>
       </form>
-    </section>
-
-    <section class="helpline" aria-labelledby="helpline-title">
-      <div><h2 id="helpline-title">{{ text.helpline }}</h2><p>{{ text.mapping }}</p></div>
-      {% if pilot_helpline %}<a class="helpline-number" href="tel:{{ pilot_helpline }}">{{ pilot_helpline }}</a>
-      {% else %}<span class="helpline-number">{{ text.pilot_unconfigured }}</span>{% endif %}
     </section>
 
     <section class="panel future-panel" aria-labelledby="future-tab-label">

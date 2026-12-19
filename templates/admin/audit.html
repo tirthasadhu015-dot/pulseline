@@ -1,20 +1,20 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider audit | PulseLine</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider audit | PulseLine</title><link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}"></head>
 <body>
   <main>
     <h1>Audit history: {{ provider['facility_name'] }}</h1>
     <p>Facility type: {{ provider['facility_type']|title }} · Current tier: {{ provider['tier']|title }}</p>
-    <table>
+    <div class="table-wrap"><table>
       <thead><tr><th>Time</th><th>Admin</th><th>Action</th><th>Tier change</th><th>Status change</th></tr></thead>
       <tbody>
       {% for entry in entries %}<tr>
-        <td>{{ entry['created_at'] }}</td><td>{{ entry['admin_username'] }}</td><td>{{ entry['action']|replace('_', ' ')|title }}</td>
+        <td>{{ entry['created_at'] }}</td><td>{{ entry['admin_username'] }}</td><td><span class="status-badge status-{{ entry['new_status'] or 'pending' }}">{{ entry['action']|replace('_', ' ')|title }}</span></td>
         <td>{{ entry['old_tier'] or '—' }} → {{ entry['new_tier'] or '—' }}</td>
         <td>{{ entry['old_status'] or '—' }} → {{ entry['new_status'] or '—' }}</td>
       </tr>{% else %}<tr><td colspan="5">No audit entries.</td></tr>{% endfor %}
       </tbody>
-    </table>
+    </table></div>
     <p><a href="{{ url_for('admin.providers') }}">Back to providers</a></p>
   </main>
 </body>

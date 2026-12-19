@@ -50,7 +50,8 @@ def seed(database_path: str | Path | None = None) -> None:
     path = Path(database_path) if database_path else ROOT / "instance" / "pulseline.sqlite3"
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with sqlite3.connect(path) as connection:
+    connection = sqlite3.connect(path)
+    try:
         connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         columns = {
             row[1] for row in connection.execute("PRAGMA table_info(hospitals)")
@@ -66,6 +67,9 @@ def seed(database_path: str | Path | None = None) -> None:
                WHERE NOT EXISTS (SELECT 1 FROM hospitals WHERE name = :name)""",
             FACILITIES,
         )
+        connection.commit()
+    finally:
+        connection.close()
 
 
 if __name__ == "__main__":

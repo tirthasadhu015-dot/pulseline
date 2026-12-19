@@ -33,6 +33,7 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
     Repeated call IDs return the original result without modifying that record.
     """
     call_id = _text(payload.get("call_id"), "call_id", 160, required=True)
+    channel = _text(payload.get("channel", "voice"), "channel", 16).lower()
     patient_phone = _text(payload.get("patient_phone"), "patient_phone", 40, required=True)
     from_number = _text(payload.get("from_number"), "from_number", 40)
     seat_confirmed = _text(payload.get("seat_confirmed"), "seat_confirmed", 8).lower()
@@ -47,6 +48,8 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
 
     if seat_confirmed not in {"yes", "no"}:
         raise ValueError("seat_confirmed must be 'yes' or 'no'")
+    if channel not in {"voice", "web", "demo"}:
+        raise ValueError("channel must be voice, web, or demo")
     if language not in LANGUAGES:
         raise ValueError("language must be one of bn, hi, or en")
     if preferred_tier is not None and preferred_tier not in TIERS:
@@ -75,11 +78,12 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
 
         db.execute(
             """INSERT INTO calls
-               (call_id, patient_mobile, patient_phone, from_number, seat_confirmed,
+               (call_id, channel, patient_mobile, patient_phone, from_number, seat_confirmed,
                 language, symptoms, location_text, preferred_tier, status)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 call_id,
+                channel,
                 patient_phone,
                 patient_phone,
                 from_number or None,
@@ -106,11 +110,12 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
         status = "offered" if candidates else "exhausted"
         cursor = db.execute(
             """INSERT INTO bookings
-               (call_id, patient_phone, language, symptoms, location_text,
+               (call_id, channel, patient_phone, language, symptoms, location_text,
                 preferred_tier, status, active_hospital_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 call_id,
+                channel,
                 patient_phone,
                 language,
                 symptoms,
