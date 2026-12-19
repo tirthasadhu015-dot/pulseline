@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any, Mapping
 
-from services.routing import geocode_address, rank_facilities
+from .routing import geocode_address, rank_facilities
 
 LOCAL_FALLBACK = (23.70, 87.29)  # Pandaveswar area, used when geocoding is unavailable.
 LANGUAGES = {"bn", "hi", "en"}

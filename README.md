@@ -19,10 +19,10 @@ Set a private random `SECRET_KEY` and replace the example admin credentials in `
 python app.py
 ```
 
-Open `http://127.0.0.1:5000/user/portal`. Seed the sample facilities when needed:
+The application is split into `frontend/` (templates and static assets) and `backend/` (Flask app, routes, services, database, scripts, and tests). Start from the repository root with `python app.py`, then open `http://127.0.0.1:5000/user/portal`. Seed the sample facilities when needed:
 
 ```powershell
-python db/seed_hospitals.py
+python backend/db/seed_hospitals.py
 ```
 
 ## Environment variables
@@ -43,14 +43,14 @@ On hosts with ephemeral filesystems, attach persistent storage and set `DATABASE
 ## Local verification
 
 ```powershell
-python -m unittest discover -s tests -v
-python scripts/simulate_gnani_call.py
+python -m unittest discover -s backend/tests -v
+python backend/scripts/simulate_gnani_call.py
 ```
 
 The simulation exercises webhook idempotency, patient phone preservation, tier routing, and provider pass/claim behavior without a live call.
 
 ## Deployment
 
-The included `Procfile` runs `gunicorn app:app --bind 0.0.0.0:$PORT`. Configure the environment variables above in the host dashboard, especially `SECRET_KEY`, admin credentials, and a persistent `DATABASE_PATH`. The app creates its SQLite schema when it starts.
+The included `Procfile` runs the root WSGI entry point with `gunicorn app:app --bind 0.0.0.0:$PORT`; it delegates to `backend/app.py`. Configure the environment variables above in the host dashboard, especially `SECRET_KEY`, admin credentials, and a persistent `DATABASE_PATH`. The app creates its SQLite schema when it starts and serves templates and static files from `frontend/`.
 
 Gunicorn runs on Unix-like deployment hosts; use `python app.py` for local development on Windows.

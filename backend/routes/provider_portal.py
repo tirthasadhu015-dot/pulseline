@@ -2,9 +2,9 @@
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 
-from db.connection import get_db
-from security import csrf_token, validate_csrf
-from services.demo_mode import create_demo_booking
+from ..db.connection import get_db
+from ..security import csrf_token, validate_csrf
+from ..services.demo_mode import create_demo_booking
 
 provider_bp = Blueprint("provider_portal", __name__, url_prefix="/provider")
 

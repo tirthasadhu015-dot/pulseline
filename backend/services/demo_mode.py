@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from uuid import uuid4
 
-from services.routing import rank_facilities
+from .routing import rank_facilities
 
 DEMO_ORIGIN = (23.70, 87.29)
 SAMPLES = {

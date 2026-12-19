@@ -1,7 +1,7 @@
 """Run a local, no-phone simulation of the Gnani webhook and booking flow.
 
 Run from the project root with:
-    python scripts/simulate_gnani_call.py
+    python backend/scripts/simulate_gnani_call.py
 
 The script uses Flask's test client, a temporary SQLite database, and fixed local
 coordinates. It does not call a live telephony or geocoding service.
@@ -14,12 +14,12 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import create_app
-from db.connection import get_db
+from backend.app import create_app
+from backend.db.connection import get_db
 
 ORIGIN = (23.70, 87.29)
 
@@ -92,7 +92,7 @@ def submit_webhook(client, *, call_id: str, preferred_tier: str | None, language
         "location_text": "Pandaveswar, West Bengal",
         "preferred_tier": preferred_tier,
     }
-    with patch("services.gnani_webhook.geocode_address", return_value=ORIGIN):
+    with patch("backend.services.gnani_webhook.geocode_address", return_value=ORIGIN):
         first = client.post("/webhooks/gnani-call", json=payload)
         duplicate = client.post("/webhooks/gnani-call", json=payload)
     require(first.status_code == 200, f"Webhook returned {first.status_code}: {first.get_data(as_text=True)}")

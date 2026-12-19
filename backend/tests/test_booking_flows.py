@@ -6,7 +6,7 @@ import subprocess
 from unittest.mock import patch
 from uuid import uuid4
 
-from app import create_app
+from backend.app import create_app
 
 
 class PageElements(HTMLParser):
@@ -61,7 +61,7 @@ class BookingFlowTests(unittest.TestCase):
         self.client = self.app.test_client()
         self.origin = (23.70, 87.29)
         with self.app.app_context():
-            from db.connection import get_db
+            from backend.db.connection import get_db
 
             db = get_db()
             db.executemany(
@@ -114,7 +114,7 @@ class BookingFlowTests(unittest.TestCase):
             "location_text": "Pandaveswar",
             "preferred_tier": preferred_tier,
         }
-        with patch("services.gnani_webhook.geocode_address", return_value=self.origin):
+        with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
             return self.client.post("/webhooks/gnani-call", json=payload)
 
     def _provider_client(self, provider_id):
@@ -133,7 +133,7 @@ class BookingFlowTests(unittest.TestCase):
         self.assertFalse(first.get_json()["duplicate"])
         self.assertTrue(duplicate.get_json()["duplicate"])
         with self.app.app_context():
-            from db.connection import get_db
+            from backend.db.connection import get_db
 
             db = get_db()
             self.assertEqual(db.execute("SELECT COUNT(*) FROM calls").fetchone()[0], 1)
@@ -151,7 +151,7 @@ class BookingFlowTests(unittest.TestCase):
         self.assertEqual(preferred.status_code, 200)
         self.assertEqual(default.status_code, 200)
         with self.app.app_context():
-            from db.connection import get_db
+            from backend.db.connection import get_db
 
             db = get_db()
             preferred_id = preferred.get_json()["booking_id"]
@@ -228,7 +228,7 @@ class BookingFlowTests(unittest.TestCase):
             self.assertIn(tier, dashboard.data)
 
         with self.app.app_context():
-            from db.connection import get_db
+            from backend.db.connection import get_db
 
             db = get_db()
             db.execute(
@@ -245,7 +245,7 @@ class BookingFlowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["status"], "approved")
         with self.app.app_context():
-            from db.connection import get_db
+            from backend.db.connection import get_db
 
             db = get_db()
             self.assertEqual(
@@ -288,7 +288,7 @@ class BookingFlowTests(unittest.TestCase):
             self.assertIn(str(body["booking_id"]).encode(), count.data)
 
         with self.app.app_context():
-            from db.connection import get_db
+            from backend.db.connection import get_db
 
             db = get_db()
             rows = db.execute(

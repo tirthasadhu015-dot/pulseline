@@ -114,25 +114,31 @@ GET /admin/dashboard, POST /api/providers/<id>/verify — Admin moderation & tie
 
 8. Suggested Repository Layout
 
-pulseline/
-├── app.py
-├── config.py
-├── requirements.txt
-├── .env.example
-├── db/
-│   ├── schema.sql
-│   └── seed_hospitals.py
-├── services/
-│   ├── routing.py          # Haversine distance + user-choice/default tier ranking
-│   └── gnani_webhook.py    # Payload validation + idempotent booking creation
-├── routes/
-│   ├── auth.py
-│   ├── user_portal.py
-│   ├── provider_portal.py
-│   ├── admin_portal.py
-│   └── webhooks.py
-├── templates/
-│   ├── user/
-│   ├── provider/
-│   └── admin/
-└── static/
+ pulseline/
+ ├── app.py                  # Root WSGI compatibility entry point
+ ├── backend/
+ │   ├── app.py
+ │   ├── config.py
+ │   ├── security.py
+ │   ├── db/
+ │   │   ├── schema.sql
+ │   │   └── seed_hospitals.py
+ │   ├── services/
+ │   │   ├── routing.py      # Haversine distance + user-choice/default tier ranking
+ │   │   └── gnani_webhook.py
+ │   ├── routes/
+ │   │   ├── auth.py
+ │   │   ├── user_portal.py
+ │   │   ├── provider_portal.py
+ │   │   ├── admin_portal.py
+ │   │   └── webhooks.py
+ │   ├── scripts/
+ │   └── tests/
+ ├── frontend/
+ │   ├── templates/
+ │   │   ├── user/
+ │   │   ├── provider/
+ │   │   └── admin/
+ │   └── static/
+ ├── requirements.txt
+ └── .env.example

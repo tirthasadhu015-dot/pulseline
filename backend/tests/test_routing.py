@@ -1,6 +1,6 @@
 import unittest
 
-from services.routing import haversine_km, rank_facilities
+from backend.services.routing import haversine_km, rank_facilities
 
 
 class RoutingTests(unittest.TestCase):

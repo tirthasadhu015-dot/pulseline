@@ -4,8 +4,8 @@ import hmac
 
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 
-from db.connection import get_db
-from security import csrf_token, validate_csrf
+from ..db.connection import get_db
+from ..security import csrf_token, validate_csrf
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 VALID_TIERS = {"affordable", "government", "private"}

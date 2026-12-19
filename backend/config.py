@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = BASE_DIR.parent
 
 
 class Config:
@@ -16,7 +17,7 @@ class Config:
     )
     PORT = int(os.getenv("PORT", "5000"))
     DATABASE_PATH = os.getenv(
-        "DATABASE_PATH", str(BASE_DIR / "instance" / "pulseline.sqlite3")
+        "DATABASE_PATH", str(PROJECT_DIR / "instance" / "pulseline.sqlite3")
     )
     DEBUG = os.getenv("FLASK_DEBUG", "false").strip().lower() in {"1", "true", "yes"}
     ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "")

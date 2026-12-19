@@ -3,8 +3,9 @@
 import sqlite3
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_PATH = ROOT / "db" / "schema.sql"
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+ROOT = BACKEND_DIR.parent
+SCHEMA_PATH = BACKEND_DIR / "db" / "schema.sql"
 
 # Coordinates are approximate map pins for development and must be checked before
 # using this seed data to direct real patients. A tier is a routing category, not

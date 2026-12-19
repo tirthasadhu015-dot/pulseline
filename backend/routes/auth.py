@@ -6,8 +6,8 @@ import sqlite3
 from flask import Blueprint, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from db.connection import get_db
-from security import csrf_token, validate_csrf
+from ..db.connection import get_db
+from ..security import csrf_token, validate_csrf
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 PROVIDER_KINDS = {"hospital", "doctor", "nursing_home"}

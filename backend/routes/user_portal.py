@@ -10,10 +10,10 @@ from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, render_template, request, session
 
-from db.connection import get_db
-from security import csrf_token, validate_csrf
-from services.gnani_webhook import process_gnani_call
-from services.routing import geocode_address, rank_facilities
+from ..db.connection import get_db
+from ..security import csrf_token, validate_csrf
+from ..services.gnani_webhook import process_gnani_call
+from ..services.routing import geocode_address, rank_facilities
 
 user_bp = Blueprint("user_portal", __name__, url_prefix="/user")
 SUPPORTED_LANGUAGES = {"bn", "hi", "en"}

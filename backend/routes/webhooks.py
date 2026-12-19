@@ -4,8 +4,8 @@ import hmac
 
 from flask import Blueprint, current_app, jsonify, request
 
-from db.connection import get_db
-from services.gnani_webhook import process_gnani_call
+from ..db.connection import get_db
+from ..services.gnani_webhook import process_gnani_call
 
 webhooks_bp = Blueprint("webhooks", __name__, url_prefix="/webhooks")
 
