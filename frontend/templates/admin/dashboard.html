@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}">
 </head>
 <body>
+  {% include "partials/site_nav.html" %}
   <main>
     <header>
       <p class="eyebrow">PulseLine Admin Portal</p>
@@ -70,10 +71,6 @@
       {% endfor %}
     </section>
 
-    <form method="post" action="{{ url_for('admin.logout') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button type="submit">Log out</button>
-    </form>
   </main>
 </body>
 </html>

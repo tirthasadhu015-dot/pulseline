@@ -379,7 +379,7 @@ class BookingFlowTests(unittest.TestCase):
         ):
             adapter.match(path, method="POST")
 
-        for asset in ("css/portals.css", "css/user.css", "js/user_portal.js"):
+        for asset in ("css/portals.css", "css/user.css", "js/user_portal.js", "js/site_nav.js"):
             response = self.client.get(f"/static/{asset}")
             try:
                 self.assertEqual(response.status_code, 200, asset)
@@ -394,6 +394,61 @@ class BookingFlowTests(unittest.TestCase):
                     self.assertEqual(checked.returncode, 0, checked.stderr)
             finally:
                 response.close()
+
+    def test_shared_navigation_aliases_language_and_role_links(self):
+        response = self.client.get("/login")
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+        for path in ("/", "/register/user", "/register/provider", "/provider/dashboard", "/admin/login"):
+            self.assertIn(f'href="{path}"', html)
+        for language in ("bn", "hi", "en"):
+            self.assertIn(f'value="{language}"', html)
+
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "nav-csrf-token"
+        changed = self.client.post(
+            "/user/language",
+            data={"csrf_token": "nav-csrf-token", "language": "bn", "next": "/login"},
+            follow_redirects=True,
+        )
+        self.assertEqual(changed.status_code, 200)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session["ui_language"], "bn")
+
+        with self.client.session_transaction() as session:
+            session["account_type"] = "admin"
+            session["admin_username"] = "test-admin"
+        admin = self.client.get("/admin/dashboard")
+        admin_html = admin.get_data(as_text=True)
+        self.assertIn('href="/admin"', admin_html)
+        self.assertIn('action="/logout"', admin_html)
+
+    def test_requested_navbar_routes_render_or_redirect_without_404(self):
+        paths = (
+            "/",
+            "/login",
+            "/register/user",
+            "/register/provider",
+            "/provider/dashboard",
+            "/admin/login",
+        )
+        for path in paths:
+            response = self.client.get(path, follow_redirects=True)
+            self.assertEqual(response.status_code, 200, path)
+            self.assertIn("text/html", response.content_type, path)
+
+        css = self.client.get("/static/css/portals.css")
+        nav_script = self.client.get("/static/js/site_nav.js")
+        try:
+            self.assertEqual(css.status_code, 200)
+            self.assertEqual(nav_script.status_code, 200)
+            css_text = css.get_data(as_text=True)
+            self.assertIn("@media (max-width: 700px)", css_text)
+            self.assertIn(".site-navigation.is-open", css_text)
+            self.assertIn("min-height: 48px", css_text)
+        finally:
+            css.close()
+            nav_script.close()
 
 
 if __name__ == "__main__":

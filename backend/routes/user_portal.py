@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from flask import Blueprint, current_app, jsonify, render_template, request, session
+from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 
 from ..db.connection import get_db
 from ..security import csrf_token, validate_csrf
@@ -152,6 +152,20 @@ TEXT = {
 @user_bp.app_context_processor
 def inject_csrf_token():
     return {"csrf_token": csrf_token}
+
+
+@user_bp.post("/language")
+def set_language():
+    validate_csrf(request.form.get("csrf_token"))
+    language = request.form.get("language", "en").lower()
+    if language not in SUPPORTED_LANGUAGES:
+        language = "en"
+    session["ui_language"] = language
+    destination = request.form.get("next", "")
+    parsed = urlparse(destination)
+    if not destination.startswith("/") or destination.startswith("//") or parsed.netloc:
+        destination = url_for("user_portal.portal", lang=language)
+    return redirect(destination)
 
 
 def _current_language() -> str:

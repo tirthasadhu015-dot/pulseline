@@ -1,0 +1,41 @@
+<header class="site-header">
+  <div class="site-nav-inner">
+    <a class="brand" href="/" aria-label="PulseLine home"><span class="brand-mark" aria-hidden="true">♥</span>PulseLine</a>
+    <form class="language-switcher" method="post" action="{{ url_for('user_portal.set_language') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+      {% set current_language = language|default(session.get('ui_language', 'en')) %}
+      <label class="visually-hidden" for="site-language">Language</label>
+      <select id="site-language" name="language" aria-label="Language">
+        <option value="bn" {% if current_language == 'bn' %}selected{% endif %}>বাংলা (BN)</option>
+        <option value="hi" {% if current_language == 'hi' %}selected{% endif %}>हिन्दी (HI)</option>
+        <option value="en" {% if current_language == 'en' %}selected{% endif %}>English (EN)</option>
+      </select>
+      <button class="language-submit" type="submit">Apply</button>
+    </form>
+    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-navigation" aria-label="Open navigation menu">
+      <span aria-hidden="true">☰</span><span class="nav-toggle-label">Menu</span>
+    </button>
+    <nav id="site-navigation" class="site-navigation" aria-label="Main navigation">
+      <a href="/">Home</a>
+      {% if not session.get('account_type') %}
+        <a href="/login">User Login</a>
+        <a href="/register/user">User Register</a>
+      {% endif %}
+      <a href="/register/provider">Provider Register</a>
+      <a href="/provider/dashboard">Provider Portal</a>
+      {% if session.get('account_type') == 'admin' %}
+        <a href="/admin">Admin Portal</a>
+      {% else %}
+        <a href="/admin/login">Admin Portal</a>
+      {% endif %}
+      {% if session.get('account_type') %}
+        <form method="post" action="/logout" class="nav-logout">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit">Logout</button>
+        </form>
+      {% endif %}
+    </nav>
+  </div>
+</header>
+<script src="{{ url_for('static', filename='js/site_nav.js') }}" defer></script>

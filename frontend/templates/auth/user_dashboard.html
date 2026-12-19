@@ -2,9 +2,9 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>User dashboard | PulseLine</title><link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}"></head>
 <body>
+  {% include "partials/site_nav.html" %}
   <main>
     <h1>Welcome, {{ user['name'] }}</h1>
-    <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Log out</button></form>
   </main>
 </body>
 </html>

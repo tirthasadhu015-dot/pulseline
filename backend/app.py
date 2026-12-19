@@ -7,7 +7,9 @@ from flask import Flask, redirect, url_for
 from .config import Config
 from .db.connection import close_db, init_db
 from .routes.admin_portal import admin_bp, verify_provider
-from .routes.auth import auth_bp
+from .routes.auth import auth_bp, login as auth_login, logout as auth_logout
+from .routes.auth import register_provider as auth_register_provider
+from .routes.auth import register_user as auth_register_user
 from .routes.provider_portal import provider_bp
 from .routes.webhooks import webhooks_bp
 from .routes.user_portal import user_bp
@@ -23,6 +25,10 @@ def create_app(config_object=Config):
     app.config.from_object(config_object)
     app.teardown_appcontext(close_db)
     app.register_blueprint(auth_bp)
+    app.add_url_rule("/login", endpoint="user_login", view_func=auth_login, methods=["GET", "POST"])
+    app.add_url_rule("/register/user", endpoint="user_register", view_func=auth_register_user, methods=["GET", "POST"])
+    app.add_url_rule("/register/provider", endpoint="provider_register", view_func=auth_register_provider, methods=["GET", "POST"])
+    app.add_url_rule("/logout", endpoint="account_logout", view_func=auth_logout, methods=["POST"])
     app.register_blueprint(admin_bp)
     app.add_url_rule(
         "/api/providers/<int:provider_id>/verify",

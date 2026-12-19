@@ -2,6 +2,7 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider audit | PulseLine</title><link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}"></head>
 <body>
+  {% include "partials/site_nav.html" %}
   <main>
     <h1>Audit history: {{ provider['facility_name'] }}</h1>
     <p>Facility type: {{ provider['facility_type']|title }} · Current tier: {{ provider['tier']|title }}</p>

@@ -59,3 +59,9 @@ Verified
 - Full automated suite: 12 tests passed, covering Demo Mode gating and injection, claim/pass escalation, idempotent webhooks, routing preferences and fallback, registration disclosure, and portal link/form/static asset resolution.
 - JavaScript syntax checks passed for inline and static scripts. Internal links, form actions, and static asset routes resolved in Flask's test client.
 - Headless browser runtime verification could not be run because Playwright's browser driver could not start in the restricted Windows environment.
+
+[2026-12-20] - Unified Frontend Navigation
+
+- Added the shared responsive navigation across user, provider, and admin templates, including the three-language switcher and role-aware portal/logout links.
+- Confirmed admin authentication reads `ADMIN_USERNAME` and `ADMIN_PASSWORD` from the environment; the database initializer does not create an admin account. Example values remain documented in `.env.example` and must be replaced for local use.
+- Verified all requested navbar routes render or redirect without 404s, and checked the mobile navigation breakpoint, expanded menu layout, and tap target sizing. Browser-rendered mobile inspection remains unavailable in this environment.

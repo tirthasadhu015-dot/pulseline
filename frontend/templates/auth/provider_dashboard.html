@@ -2,6 +2,7 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider dashboard | PulseLine</title><link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}"></head>
 <body>
+  {% include "partials/site_nav.html" %}
   <main>
     <h1>{{ provider['facility_name'] }}</h1>
     <p>Verification status: <strong class="status-badge status-{{ provider['verification_status'] }}">{{ provider['verification_status']|capitalize }}</strong></p>
@@ -9,7 +10,6 @@
     <p>Provider type: {{ provider['provider_kind'].replace('_', ' ')|title }}</p>
     <p>Facility type: {{ provider['facility_type']|title }}</p>
     <p>Routing tier: {{ provider['tier']|title }}</p>
-    <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Log out</button></form>
   </main>
 </body>
 </html>

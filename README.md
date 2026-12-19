@@ -13,7 +13,7 @@ Copy-Item .env.example .env
 
 On macOS or Linux, activate with `source .venv/bin/activate` and copy the example with `cp .env.example .env`.
 
-Set a private random `SECRET_KEY` and replace the example admin credentials in `.env`. Start the app with:
+Set a private random `SECRET_KEY` and replace the example admin credentials in `.env`. The Admin Portal account is environment-backed (`ADMIN_USERNAME` and `ADMIN_PASSWORD`); the database initializer does not seed an admin user. Start the app with:
 
 ```powershell
 python app.py

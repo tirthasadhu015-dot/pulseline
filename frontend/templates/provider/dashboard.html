@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}">
 </head>
 <body>
+  {% include "partials/site_nav.html" %}
   <main>
     <header>
       <p class="eyebrow">PulseLine Provider Portal</p>
@@ -69,7 +70,6 @@
       </article>
       {% else %}<section class="provider-card"><p>No incoming requests or recent booking activity right now.</p></section>{% endfor %}
     {% endif %}
-    <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Log out</button></form>
   </main>
   <script>
     const csrf = document.querySelector('meta[name="csrf-token"]').content;

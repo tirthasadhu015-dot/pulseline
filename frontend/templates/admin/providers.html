@@ -2,6 +2,7 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider verification | PulseLine</title><link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}"></head>
 <body>
+  {% include "partials/site_nav.html" %}
   <main>
     <h1>Provider verification and tier audit</h1>
     {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<p role="status" class="{{ category }}">{{ message }}</p>{% endfor %}{% endwith %}
@@ -36,7 +37,6 @@
       <p><a href="{{ url_for('admin.provider_audit', provider_id=provider['id']) }}">View audit history</a></p>
     </section>
     {% else %}<p>No provider applications yet.</p>{% endfor %}
-    <form method="post" action="{{ url_for('admin.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Log out</button></form>
   </main>
 </body>
 </html>

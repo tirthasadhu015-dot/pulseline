@@ -2,6 +2,7 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Create user account | PulseLine</title><link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}"></head>
 <body>
+  {% include "partials/site_nav.html" %}
   <main>
     <h1>Create a user account</h1>
     {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<p role="status" class="{{ category }}">{{ message }}</p>{% endfor %}{% endwith %}
