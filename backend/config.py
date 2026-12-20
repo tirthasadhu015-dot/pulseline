@@ -9,6 +9,11 @@ load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent
+configured_database_path = Path(
+    os.getenv("DATABASE_PATH", str(PROJECT_DIR / "instance" / "pulseline.sqlite3"))
+)
+if not configured_database_path.is_absolute():
+    configured_database_path = PROJECT_DIR / configured_database_path
 
 
 class Config:
@@ -16,9 +21,7 @@ class Config:
         "FLASK_SECRET_KEY", "pulseline-local-development-key-change-before-deployment"
     )
     PORT = int(os.getenv("PORT", "5000"))
-    DATABASE_PATH = os.getenv(
-        "DATABASE_PATH", str(PROJECT_DIR / "instance" / "pulseline.sqlite3")
-    )
+    DATABASE_PATH = str(configured_database_path.resolve())
     DEBUG = os.getenv("FLASK_DEBUG", "false").strip().lower() in {"1", "true", "yes"}
     ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "")
     ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")

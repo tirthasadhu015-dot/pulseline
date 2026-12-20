@@ -47,14 +47,83 @@ def init_db() -> None:
         connection.execute(
             "ALTER TABLE hospitals ADD COLUMN provider_id INTEGER REFERENCES providers(id)"
         )
+    if "address" not in hospital_columns:
+        connection.execute("ALTER TABLE hospitals ADD COLUMN address TEXT")
     candidate_columns = {
         row[1] for row in connection.execute("PRAGMA table_info(booking_candidates)")
     }
     if "completed_at" not in candidate_columns:
         connection.execute("ALTER TABLE booking_candidates ADD COLUMN completed_at TEXT")
-    booking_columns = {
-        row[1] for row in connection.execute("PRAGMA table_info(bookings)")
-    }
-    if "channel" not in booking_columns:
-        connection.execute("ALTER TABLE bookings ADD COLUMN channel TEXT NOT NULL DEFAULT 'voice'")
+    _migrate_bookings(connection)
     connection.commit()
+
+
+def _migrate_bookings(connection: sqlite3.Connection) -> None:
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(bookings)")}
+    table_sql = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bookings'"
+    ).fetchone()[0]
+    requires_rebuild = (
+        not {"channel", "patient_name", "expires_at", "request_status"}.issubset(columns)
+        or "web_direct" not in table_sql
+    )
+    if not requires_rebuild:
+        return
+
+    select_columns = {
+        "id": "id",
+        "call_id": "call_id",
+        "channel": "channel" if "channel" in columns else "'voice'",
+        "patient_name": "patient_name" if "patient_name" in columns else "NULL",
+        "patient_phone": "patient_phone",
+        "language": "language",
+        "symptoms": "symptoms",
+        "location_text": "location_text",
+        "preferred_tier": "preferred_tier",
+        "status": "status",
+        "active_hospital_id": "active_hospital_id",
+        "expires_at": "expires_at" if "expires_at" in columns else "NULL",
+        "request_status": "request_status" if "request_status" in columns else "NULL",
+        "created_at": "created_at",
+        "updated_at": "updated_at",
+    }
+    column_names = ", ".join(select_columns)
+    source_names = ", ".join(select_columns.values())
+    connection.execute("PRAGMA foreign_keys = OFF")
+    connection.execute("PRAGMA legacy_alter_table = ON")
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("ALTER TABLE bookings RENAME TO bookings_legacy_migration")
+        connection.execute(
+            """CREATE TABLE bookings (
+                id INTEGER PRIMARY KEY,
+                call_id TEXT NOT NULL UNIQUE REFERENCES calls(call_id) ON DELETE CASCADE,
+                channel TEXT NOT NULL DEFAULT 'voice' CHECK (channel IN
+                    ('voice', 'web', 'demo', 'web_direct', 'tollfree_forwarded', 'web_call_request')),
+                patient_name TEXT,
+                patient_phone TEXT NOT NULL,
+                language TEXT NOT NULL CHECK (language IN ('bn', 'hi', 'en')),
+                symptoms TEXT NOT NULL DEFAULT '',
+                location_text TEXT NOT NULL,
+                preferred_tier TEXT CHECK (preferred_tier IS NULL OR preferred_tier IN
+                    ('affordable', 'government', 'private')),
+                status TEXT NOT NULL DEFAULT 'offered' CHECK (status IN ('offered', 'claimed', 'exhausted')),
+                active_hospital_id INTEGER REFERENCES hospitals(id),
+                expires_at TEXT,
+                request_status TEXT CHECK (request_status IS NULL OR request_status IN
+                    ('pending_claim', 'claimed', 'passed', 'expired', 'completed')),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        connection.execute(
+            f"INSERT INTO bookings ({column_names}) SELECT {source_names} FROM bookings_legacy_migration"
+        )
+        connection.execute("DROP TABLE bookings_legacy_migration")
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.execute("PRAGMA legacy_alter_table = OFF")
+        connection.execute("PRAGMA foreign_keys = ON")

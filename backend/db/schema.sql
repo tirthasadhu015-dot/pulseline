@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS hospitals (
     provider_id INTEGER REFERENCES providers(id),
     latitude REAL NOT NULL CHECK (latitude BETWEEN -90 AND 90),
     longitude REAL NOT NULL CHECK (longitude BETWEEN -180 AND 180),
+    address TEXT,
     phone TEXT,
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -84,7 +85,8 @@ CREATE TABLE IF NOT EXISTS call_hospital_matches (
 CREATE TABLE IF NOT EXISTS bookings (
     id INTEGER PRIMARY KEY,
     call_id TEXT NOT NULL UNIQUE REFERENCES calls(call_id) ON DELETE CASCADE,
-    channel TEXT NOT NULL DEFAULT 'voice' CHECK (channel IN ('voice', 'web', 'demo')),
+    channel TEXT NOT NULL DEFAULT 'voice' CHECK (channel IN ('voice', 'web', 'demo', 'web_direct', 'tollfree_forwarded', 'web_call_request')),
+    patient_name TEXT,
     patient_phone TEXT NOT NULL,
     language TEXT NOT NULL CHECK (language IN ('bn', 'hi', 'en')),
     symptoms TEXT NOT NULL DEFAULT '',
@@ -95,6 +97,8 @@ CREATE TABLE IF NOT EXISTS bookings (
     status TEXT NOT NULL DEFAULT 'offered'
         CHECK (status IN ('offered', 'claimed', 'exhausted')),
     active_hospital_id INTEGER REFERENCES hospitals(id),
+    expires_at TEXT,
+    request_status TEXT CHECK (request_status IS NULL OR request_status IN ('pending_claim', 'claimed', 'passed', 'expired', 'completed')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

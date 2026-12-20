@@ -83,3 +83,31 @@ Verification checklist
 - [x] Login failures and auth transitions preserve CSRF tokens for open forms.
 - [x] HTTP cookies omit `Secure` by default; HTTPS configuration adds it.
 - [x] `git diff --check` passes.
+
+[2026-12-20] - POST Form Token Regression Coverage
+
+Changed files: `backend/security.py`, `backend/routes/auth.py`, `backend/routes/admin_portal.py`, `backend/config.py`, `.env.example`, `README.md`, and `backend/tests/test_booking_flows.py`.
+
+Verification checklist
+
+- [x] Rendered tokens work for user/provider registration, user/admin login, admin tier/status forms, language selection, and logout.
+- [x] Missing and incorrect tokens are rejected with HTTP 400.
+- [x] Failed login and login/logout transitions preserve the form token for active tabs.
+- [x] Local HTTP session cookies omit `Secure`; explicit HTTPS configuration adds it.
+- [x] Full suite: 19 tests passed.
+
+[2026-12-20] - Health Request Countdown Frontend Integration
+
+- Added the localized landing-page health request card and server-synced ten-minute status tracker, with live status polling and an expiry retry action.
+- Connected web-direct requests to the shared booking queue and added pending-request expiration, patient details, facility address display, and provider countdowns.
+- Added five-second provider queue refresh that preserves scroll position and defers updates while a queue control has focus.
+- Migrated existing SQLite booking schemas to support request metadata and web-direct channel values; seeded facility addresses when absent.
+- Verification: 21 automated tests passed, including request creation, claim/pass status, expiry/removal, legacy database migration, and all new JavaScript syntax checks. Flask route/static checks found no 404s. Browser console and rendered mobile viewport checks could not be run in this environment.
+
+[2026-12-20] - Provider Booking Visibility and Database Path Alignment
+
+- Root cause: provider queue reads were limited to active offers and assigned candidate states, leaving waiting/unclaimed candidates without a dedicated inbox section; the seed command also ignored app database path normalization in some invocation contexts.
+- Changed `backend/routes/provider_portal.py`, `frontend/templates/provider/_booking_queue.html`, and `frontend/static/js/provider_queue.js` to show provider-scoped offered/waiting requests separately from assigned bookings and refresh both sections together. Role and facility checks remain in place.
+- Changed `backend/config.py` and `backend/db/seed_hospitals.py` so relative database paths resolve from the project root and the seeder honors `DATABASE_PATH`; the seed command reports the actual target.
+- Added `backend/tests/test_database_paths.py` and booking flow coverage for voice booking persistence, provider visibility, and claim status persistence.
+- Verification: full automated suite, simulation script, provider queue JavaScript syntax, and `git diff --check`.

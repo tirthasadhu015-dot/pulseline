@@ -38,6 +38,10 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
     from_number = _text(payload.get("from_number"), "from_number", 40)
     seat_confirmed = _text(payload.get("seat_confirmed"), "seat_confirmed", 8).lower()
     language = _text(payload.get("language"), "language", 2).lower()
+    patient_name = _text(payload.get("patient_name"), "patient_name", 120)
+    expires_at = _text(payload.get("expires_at"), "expires_at", 40) or None
+    created_at = _text(payload.get("created_at"), "created_at", 40) or None
+    request_status = _text(payload.get("request_status"), "request_status", 24) or None
     symptoms_value = payload.get("symptoms", "")
     if isinstance(symptoms_value, list):
         symptoms_value = ", ".join(str(item).strip() for item in symptoms_value)
@@ -48,12 +52,16 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
 
     if seat_confirmed not in {"yes", "no"}:
         raise ValueError("seat_confirmed must be 'yes' or 'no'")
-    if channel not in {"voice", "web", "demo"}:
-        raise ValueError("channel must be voice, web, or demo")
+    if channel not in {"voice", "web", "demo", "web_direct", "tollfree_forwarded", "web_call_request"}:
+        raise ValueError("channel is not supported")
     if language not in LANGUAGES:
         raise ValueError("language must be one of bn, hi, or en")
     if preferred_tier is not None and preferred_tier not in TIERS:
         raise ValueError("preferred_tier must be affordable, government, or private")
+    if request_status is not None and request_status not in {
+        "pending_claim", "claimed", "passed", "expired", "completed"
+    }:
+        raise ValueError("request_status is invalid")
 
     origin = geocode_address(location_text, LOCAL_FALLBACK) if location_text else LOCAL_FALLBACK
 
@@ -76,6 +84,11 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
                 "booking_status": existing["booking_status"],
             }
 
+        call_channel = (
+            "web" if channel in {"web_direct", "web_call_request"}
+            else "voice" if channel == "tollfree_forwarded"
+            else channel
+        )
         db.execute(
             """INSERT INTO calls
                (call_id, channel, patient_mobile, patient_phone, from_number, seat_confirmed,
@@ -83,7 +96,7 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 call_id,
-                channel,
+                call_channel,
                 patient_phone,
                 patient_phone,
                 from_number or None,
@@ -110,12 +123,13 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
         status = "offered" if candidates else "exhausted"
         cursor = db.execute(
             """INSERT INTO bookings
-               (call_id, channel, patient_phone, language, symptoms, location_text,
-                preferred_tier, status, active_hospital_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               (call_id, channel, patient_name, patient_phone, language, symptoms, location_text,
+                preferred_tier, status, active_hospital_id, expires_at, request_status, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))""",
             (
                 call_id,
                 channel,
+                patient_name or None,
                 patient_phone,
                 language,
                 symptoms,
@@ -123,6 +137,9 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
                 preferred_tier,
                 status,
                 first_hospital_id,
+                expires_at,
+                request_status,
+                created_at,
             ),
         )
         booking_id = cursor.lastrowid

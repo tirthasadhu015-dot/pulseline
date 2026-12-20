@@ -8,16 +8,25 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+from datetime import datetime, timezone
+
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 
 from ..db.connection import get_db
 from ..security import csrf_token, validate_csrf
 from ..services.gnani_webhook import process_gnani_call
+from ..services.health_requests import create_health_request, expire_pending_requests
 from ..services.routing import geocode_address, rank_facilities
 
 user_bp = Blueprint("user_portal", __name__, url_prefix="/user")
 SUPPORTED_LANGUAGES = {"bn", "hi", "en"}
 FALLBACK_LOCATION = (23.70, 87.29)
+
+HEALTH_TEXT = {
+    "en": {"title": "Send Health Request", "name": "Patient name", "phone": "Patient phone", "symptoms": "Symptoms", "city": "City or village", "tier": "Preferred facility type (optional)", "any": "No preference", "language": "Language", "submit": "Send Health Request", "intro": "Nearby facilities will review your request. Your phone number is shared with the assigned facility.", "timer": "Time remaining", "pending": "Under Review", "pending_detail": "Waiting for a nearby hospital or clinic.", "claimed": "Approved", "passed": "Rejected / Escalating", "passed_detail": "Your request moved to the next facility in the queue.", "expired": "Expired", "expired_detail": "This request timed out. You can send a new request.", "facility": "Accepting facility", "address": "Address", "retry": "Send a new request", "loading": "Checking request status…"},
+    "bn": {"title": "স্বাস্থ্য অনুরোধ পাঠান", "name": "রোগীর নাম", "phone": "রোগীর ফোন নম্বর", "symptoms": "উপসর্গ", "city": "শহর বা গ্রাম", "tier": "পছন্দের প্রতিষ্ঠানের ধরন (ঐচ্ছিক)", "any": "কোনও পছন্দ নেই", "language": "ভাষা", "submit": "স্বাস্থ্য অনুরোধ পাঠান", "intro": "কাছের স্বাস্থ্যকেন্দ্র আপনার অনুরোধ দেখবে। নির্ধারিত কেন্দ্রকে আপনার ফোন নম্বর দেওয়া হবে।", "timer": "সময় বাকি", "pending": "পর্যালোচনাধীন", "pending_detail": "কাছের হাসপাতাল বা ক্লিনিকের উত্তরের অপেক্ষায়।", "claimed": "অনুমোদিত", "passed": "অন্য কেন্দ্রে পাঠানো হয়েছে", "passed_detail": "আপনার অনুরোধ সারির পরের কেন্দ্রে পাঠানো হয়েছে।", "expired": "মেয়াদ শেষ", "expired_detail": "এই অনুরোধের সময় শেষ হয়েছে। নতুন অনুরোধ পাঠাতে পারেন।", "facility": "গ্রহণকারী কেন্দ্র", "address": "ঠিকানা", "retry": "নতুন অনুরোধ পাঠান", "loading": "অনুরোধের অবস্থা দেখা হচ্ছে…"},
+    "hi": {"title": "स्वास्थ्य अनुरोध भेजें", "name": "मरीज़ का नाम", "phone": "मरीज़ का फ़ोन नंबर", "symptoms": "लक्षण", "city": "शहर या गाँव", "tier": "पसंदीदा सुविधा का प्रकार (वैकल्पिक)", "any": "कोई प्राथमिकता नहीं", "language": "भाषा", "submit": "स्वास्थ्य अनुरोध भेजें", "intro": "आस-पास की सुविधाएँ आपके अनुरोध की समीक्षा करेंगी। आपका फ़ोन नंबर निर्धारित सुविधा के साथ साझा किया जाएगा।", "timer": "बाकी समय", "pending": "समीक्षा जारी", "pending_detail": "नज़दीकी अस्पताल या क्लिनिक के जवाब की प्रतीक्षा है।", "claimed": "स्वीकृत", "passed": "अस्वीकृत / आगे भेजा गया", "passed_detail": "आपका अनुरोध कतार में अगली सुविधा को भेज दिया गया है।", "expired": "समय समाप्त", "expired_detail": "इस अनुरोध का समय समाप्त हो गया। आप नया अनुरोध भेज सकते हैं।", "facility": "स्वीकार करने वाली सुविधा", "address": "पता", "retry": "नया अनुरोध भेजें", "loading": "अनुरोध की स्थिति देखी जा रही है…"},
+}
 
 TEXT = {
     "en": {
@@ -204,6 +213,70 @@ def portal():
         preferred_tier=preference or "",
         facilities=ranked,
         pilot_helpline=current_app.config.get("PILOT_HELPLINE", ""),
+        health_text=HEALTH_TEXT[language],
+    )
+
+
+def create_health_request_route():
+    validate_csrf(request.headers.get("X-CSRF-Token") or request.form.get("csrf_token"))
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    if payload is None:
+        return jsonify(error="request body must be JSON or form data"), 400
+    try:
+        result = create_health_request(get_db(), payload)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    destination = url_for("health_request_page", request_id=result["booking_id"])
+    if request.is_json or request.accept_mimetypes.best == "application/json":
+        return jsonify(**result, redirect_url=destination, expires_in=600), 201
+    return redirect(destination, code=303)
+
+
+def health_request_page(request_id: int):
+    db = get_db()
+    expire_pending_requests(db)
+    db.commit()
+    booking = db.execute(
+        """SELECT id, language, patient_name, symptoms, location_text, preferred_tier,
+                  expires_at, request_status
+           FROM bookings WHERE id = ? AND channel = 'web_direct'""",
+        (request_id,),
+    ).fetchone()
+    if booking is None:
+        return "Health request not found", 404
+    language = booking["language"] if booking["language"] in SUPPORTED_LANGUAGES else "en"
+    return render_template(
+        "user/request_status.html",
+        booking=booking,
+        language=language,
+        text=HEALTH_TEXT[language],
+        server_now=datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+    )
+
+
+def health_request_status(request_id: int):
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
+    expire_pending_requests(db)
+    booking = db.execute(
+        """SELECT b.id, b.request_status, b.expires_at, b.language, b.patient_name,
+                  b.location_text, h.name AS hospital_name, h.tier AS hospital_tier,
+                  h.address AS hospital_address
+           FROM bookings b LEFT JOIN hospitals h ON h.id = b.active_hospital_id
+           WHERE b.id = ? AND b.channel = 'web_direct'""",
+        (request_id,),
+    ).fetchone()
+    db.commit()
+    if booking is None:
+        return jsonify(error="health request not found"), 404
+    status = booking["request_status"] or "pending_claim"
+    if status == "completed":
+        status = "claimed"
+    return jsonify(
+        request_id=booking["id"], status=status, expires_at=booking["expires_at"],
+        language=booking["language"], hospital_name=booking["hospital_name"],
+        hospital_tier=booking["hospital_tier"], hospital_address=booking["hospital_address"],
+        server_now=datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
     )
 
 

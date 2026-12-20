@@ -94,7 +94,7 @@ users: id, name, phone, email, preferred_lang, password_hash, created_at
 
 providers: id, facility_name, role (hospital | doctor | nursing_home), facility_type (affordable | government | private), commission_rate (0.0 for government, 1.0–2.0 for private), lat, lng, username, password_hash, verified, created_at
 
-bookings: id, call_id (UNIQUE, nullable for web), channel (tollfree_forwarded | web_call_request | web_direct), patient_phone, language, location_text, symptoms, preferred_tier, assigned_provider_id, seat_confirmed, status (pending_claim | claimed | passed | completed), created_at
+bookings: id, call_id (UNIQUE), channel (voice | web_direct | demo; legacy tollfree_forwarded/web_call_request values remain accepted), patient_name, patient_phone, language, location_text, symptoms, preferred_tier, active_hospital_id, expires_at, request_status (pending_claim | claimed | passed | expired | completed), status (offered | claimed | exhausted), created_at
 
 asha_workers (future): id, name, phone, block_code, assigned_provider_id, active
 
@@ -105,6 +105,10 @@ GET / — PulseLine User Portal & language switcher
 POST /auth/register, POST /auth/login, POST /auth/logout — User & provider authentication
 
 POST /api/call-request — Web callback request intake
+
+POST /api/health-requests — Web-direct health request into the shared booking queue
+
+GET /requests/<id>, GET /api/requests/<id>/status — Ten-minute live health request tracker
 
 POST /webhooks/gnani-call — Idempotent Gnani AI call completion webhook
 

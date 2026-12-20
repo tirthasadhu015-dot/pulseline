@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ text.title }} | PulseLine</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/portals.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/user.css') }}">
+</head>
+<body>
+  {% include "partials/site_nav.html" %}
+  <main class="tracker-main">
+    <section class="request-tracker" data-status-url="{{ url_for('health_request_status', request_id=booking['id']) }}" data-expires-at="{{ booking['expires_at'] }}" data-server-now="{{ server_now }}" data-language="{{ language }}" data-status="{{ booking['request_status'] }}">
+      <p class="eyebrow">PulseLine · {{ text.title }}</p>
+      <h1>{{ text.title }}</h1>
+      <p>{{ booking['patient_name'] }} · {{ booking['location_text'] }}</p>
+      <div class="tracker-timer" role="timer" aria-live="off">
+        <span>{{ text.timer }}</span>
+        <strong id="request-countdown">10:00</strong>
+      </div>
+      <p id="request-state" class="status-badge status-pending_claim" role="status" aria-live="polite">{{ text.pending }}</p>
+      <p id="request-state-detail">{{ text.pending_detail }}</p>
+      <section id="approved-facility" class="approved-facility" hidden>
+        <h2>{{ text.facility }}</h2>
+        <p id="facility-name"></p>
+        <p><span id="facility-tier" class="tier-badge"></span></p>
+        <p><strong>{{ text.address }}:</strong> <span id="facility-address"></span></p>
+      </section>
+      <a id="new-request-link" class="button-link primary" href="/" hidden>{{ text.retry }}</a>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='js/health_request_tracker.js') }}" defer></script>
+</body>
+</html>

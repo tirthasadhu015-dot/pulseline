@@ -15,3 +15,11 @@
 - [x] Confirm Demo Mode is hidden and its endpoint is blocked when disabled.
 - [x] Verify internal portal links, form actions, static assets, and JavaScript syntax.
 - [x] Run the automated suite: 12 tests passed, including demo injection, claim/pass, and routing flows.
+
+## Provider booking visibility fix
+
+- [x] Align configured app and hospital seeder database paths, including relative `DATABASE_PATH` values.
+- [x] Show provider-authorized offered and waiting requests in a dedicated Incoming / Unclaimed Requests section alongside assigned bookings.
+- [x] Keep queue refresh rendering both sections and preserve provider authorization and active-facility scoping.
+- [x] Cover voice booking persistence, provider queue visibility, claim status updates, and configured seed database selection with automated tests.
+- [x] Record the root cause, changed files, and verification steps in `docs/updates.md`.

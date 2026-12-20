@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from flask import Flask, redirect, url_for
+from flask import Flask
 
 from .config import Config
 from .db.connection import close_db, init_db
@@ -12,7 +12,13 @@ from .routes.auth import register_provider as auth_register_provider
 from .routes.auth import register_user as auth_register_user
 from .routes.provider_portal import provider_bp
 from .routes.webhooks import webhooks_bp
-from .routes.user_portal import user_bp
+from .routes.user_portal import (
+    create_health_request_route,
+    health_request_page,
+    health_request_status,
+    portal as user_portal_page,
+    user_bp,
+)
 
 
 def create_app(config_object=Config):
@@ -39,10 +45,13 @@ def create_app(config_object=Config):
     app.register_blueprint(provider_bp)
     app.register_blueprint(webhooks_bp)
     app.register_blueprint(user_bp)
+    app.add_url_rule("/api/health-requests", endpoint="health_request_create", view_func=create_health_request_route, methods=["POST"])
+    app.add_url_rule("/requests/<int:request_id>", endpoint="health_request_page", view_func=health_request_page, methods=["GET"])
+    app.add_url_rule("/api/requests/<int:request_id>/status", endpoint="health_request_status", view_func=health_request_status, methods=["GET"])
 
     @app.get("/")
     def home():
-        return redirect(url_for("user_portal.portal"))
+        return user_portal_page()
 
     with app.app_context():
         init_db()

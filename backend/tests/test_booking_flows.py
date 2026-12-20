@@ -210,6 +210,32 @@ class BookingFlowTests(unittest.TestCase):
             self.assertEqual(session["_csrf_token"], language_token)
             self.assertEqual(session["ui_language"], "bn")
 
+    def test_admin_html_forms_accept_the_rendered_csrf_token(self):
+        with self.client.session_transaction() as session:
+            session["account_type"] = "admin"
+            session["admin_username"] = "test-admin"
+            session["_csrf_token"] = "admin-form-token"
+        page = self.client.get("/admin/dashboard")
+        token = self._token_from(page)
+        self.assertEqual(token, "admin-form-token")
+
+        provider_id = self.provider_ids[0]
+        tier = self.client.post(
+            f"/admin/providers/{provider_id}/tier",
+            data={"csrf_token": token, "tier": "private"},
+        )
+        missing = self.client.post(
+            f"/admin/providers/{provider_id}/status", data={"status": "rejected"}
+        )
+        self.assertEqual(tier.status_code, 302)
+        self.assertEqual(missing.status_code, 400)
+
+        status = self.client.post(
+            f"/admin/providers/{provider_id}/status",
+            data={"csrf_token": token, "status": "rejected"},
+        )
+        self.assertEqual(status.status_code, 302)
+
     def test_session_cookie_secure_flag_is_explicit_for_http_and_https(self):
         response = self.client.get("/login")
         set_cookie = response.headers.get("Set-Cookie", "")
@@ -304,6 +330,45 @@ class BookingFlowTests(unittest.TestCase):
         dashboard = self.client.get("/provider/dashboard")
         self.assertIn(b"status-completed", dashboard.data)
 
+    def test_voice_booking_persists_and_appears_unclaimed_then_assigned(self):
+        created = self._post_call("provider-visibility-voice")
+        self.assertEqual(created.status_code, 200)
+        booking_id = created.get_json()["booking_id"]
+        with self.app.app_context():
+            from backend.db.connection import get_db
+
+            db = get_db()
+            row = db.execute(
+                """SELECT b.status, c.channel, bc.status AS candidate_status, h.name
+                   FROM bookings b JOIN calls c ON c.call_id = b.call_id
+                   JOIN booking_candidates bc ON bc.booking_id = b.id
+                   JOIN hospitals h ON h.id = bc.hospital_id
+                   WHERE b.id = ? AND h.provider_id = ?""",
+                (booking_id, self.provider_ids[0]),
+            ).fetchone()
+            self.assertEqual(tuple(row[:3]), ("offered", "voice", "offered"))
+
+        headers = self._provider_client(self.provider_ids[0])
+        dashboard = self.client.get("/provider/dashboard")
+        self.assertIn(b"Incoming / Unclaimed Requests", dashboard.data)
+        self.assertIn(b"Assigned Bookings", dashboard.data)
+        self.assertIn(f"Booking #{booking_id}".encode(), dashboard.data)
+        self.assertIn(b"Call", dashboard.data)
+
+        claimed = self.client.post(
+            f"/provider/api/bookings/{booking_id}/claim", headers=headers
+        )
+        self.assertEqual(claimed.status_code, 200)
+        dashboard_after_claim = self.client.get("/provider/dashboard")
+        self.assertIn(f"Booking #{booking_id}".encode(), dashboard_after_claim.data)
+        with self.app.app_context():
+            from backend.db.connection import get_db
+
+            stored = get_db().execute(
+                "SELECT status FROM bookings WHERE id = ?", (booking_id,)
+            ).fetchone()
+            self.assertEqual(stored["status"], "claimed")
+
     def test_provider_dashboard_does_not_repeat_commission_disclosure(self):
         self._provider_client(self.provider_ids[0])
         response = self.client.get("/provider/dashboard")
@@ -353,6 +418,124 @@ class BookingFlowTests(unittest.TestCase):
                 db.execute("SELECT action FROM provider_audit_logs WHERE provider_id = ? ORDER BY id DESC LIMIT 1", (self.provider_ids[0],)).fetchone()[0],
                 "approved",
             )
+
+    def test_health_request_tracker_claim_pass_expiry_and_provider_queue(self):
+        landing = self.client.get("/")
+        self.assertEqual(landing.status_code, 200)
+        self.assertIn(b"Send Health Request", landing.data)
+        token = self._token_from(landing)
+        payload = {
+            "csrf_token": token,
+            "patient_name": "Asha Example",
+            "patient_phone": "+919876543210",
+            "symptoms": "Fever and cough",
+            "city": "Pandaveswar",
+            "preferred_tier": "",
+            "language": "bn",
+        }
+        with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
+            created = self.client.post("/api/health-requests", data=payload)
+        self.assertEqual(created.status_code, 303)
+        tracker_path = created.headers["Location"]
+        tracker = self.client.get(tracker_path)
+        self.assertEqual(tracker.status_code, 200)
+        self.assertIn(b"10:00", tracker.data)
+        request_id = int(tracker_path.rsplit("/", 1)[1])
+
+        status = self.client.get(f"/api/requests/{request_id}/status")
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.get_json()["status"], "pending_claim")
+        self.assertTrue(status.get_json()["expires_at"])
+        with self.app.app_context():
+            from backend.db.connection import get_db
+
+            booking = get_db().execute(
+                "SELECT channel, patient_name, patient_phone, request_status FROM bookings WHERE id = ?",
+                (request_id,),
+            ).fetchone()
+            self.assertEqual(tuple(booking), ("web_direct", "Asha Example", "+919876543210", "pending_claim"))
+
+        headers = self._provider_client(self.provider_ids[0])
+        dashboard = self.client.get("/provider/dashboard")
+        self.assertIn(b"Asha Example", dashboard.data)
+        self.assertIn(b"Time remaining", dashboard.data)
+        claimed = self.client.post(f"/provider/api/bookings/{request_id}/claim", headers=headers)
+        self.assertEqual(claimed.status_code, 200)
+        self.assertEqual(self.client.get(f"/api/requests/{request_id}/status").get_json()["status"], "claimed")
+
+        second_payload = {**payload, "csrf_token": "csrf-test-token", "patient_name": "Second Example", "patient_phone": "+919876543211"}
+        with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
+            second = self.client.post("/api/health-requests", data=second_payload)
+        second_id = int(second.headers["Location"].rsplit("/", 1)[1])
+        passed = self.client.post(f"/provider/api/bookings/{second_id}/pass", headers=headers)
+        self.assertEqual(passed.status_code, 200)
+        self.assertEqual(self.client.get(f"/api/requests/{second_id}/status").get_json()["status"], "passed")
+
+        with self.app.app_context():
+            from backend.db.connection import get_db
+
+            db = get_db()
+            db.execute(
+                "UPDATE bookings SET expires_at = '2000-01-01T00:00:00Z' WHERE id = ?",
+                (second_id,),
+            )
+            db.commit()
+        expired = self.client.get(f"/api/requests/{second_id}/status")
+        self.assertEqual(expired.get_json()["status"], "expired")
+        refreshed = self.client.get("/provider/api/queue-fragment")
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertNotIn(b"Second Example", refreshed.data)
+
+    def test_existing_booking_schema_migrates_and_preserves_rows(self):
+        import sqlite3
+
+        migration_path = self.database_path.with_name(f"legacy-{uuid4().hex}.sqlite3")
+        schema_path = Path(__file__).resolve().parents[1] / "db" / "schema.sql"
+        old_schema = schema_path.read_text(encoding="utf-8")
+        old_schema = old_schema.replace("    address TEXT,\n", "")
+        old_schema = old_schema.replace(
+            "('voice', 'web', 'demo', 'web_direct', 'tollfree_forwarded', 'web_call_request')",
+            "('voice', 'web', 'demo')",
+        )
+        old_schema = old_schema.replace("    patient_name TEXT,\n", "")
+        old_schema = old_schema.replace("    expires_at TEXT,\n", "")
+        old_schema = old_schema.replace(
+            "    request_status TEXT CHECK (request_status IS NULL OR request_status IN ('pending_claim', 'claimed', 'passed', 'expired', 'completed')),\n",
+            "",
+        )
+        legacy = sqlite3.connect(migration_path)
+        try:
+            legacy.executescript(old_schema)
+            legacy.execute(
+                "INSERT INTO calls (call_id, channel, patient_phone, language, location_text, status) VALUES ('legacy-call', 'voice', '1234567890', 'en', 'Pandaveswar', 'booking_created')"
+            )
+            legacy.execute(
+                "INSERT INTO bookings (call_id, channel, patient_phone, language, location_text) VALUES ('legacy-call', 'voice', '1234567890', 'en', 'Pandaveswar')"
+            )
+            legacy.commit()
+        finally:
+            legacy.close()
+
+        config = type("MigrationConfig", (TestConfig,), {"DATABASE_PATH": str(migration_path)})
+        migrated_app = create_app(config)
+        with migrated_app.app_context():
+            from backend.db.connection import get_db
+
+            db = get_db()
+            preserved = db.execute("SELECT call_id, patient_phone FROM bookings").fetchone()
+            self.assertEqual(tuple(preserved), ("legacy-call", "1234567890"))
+            columns = {row[1] for row in db.execute("PRAGMA table_info(bookings)")}
+            self.assertTrue({"patient_name", "expires_at", "request_status"}.issubset(columns))
+            db.execute(
+                "INSERT INTO calls (call_id, channel, patient_phone, language, location_text, status) VALUES ('new-direct', 'web', '1234567891', 'bn', 'Pandaveswar', 'booking_created')"
+            )
+            db.execute(
+                "INSERT INTO bookings (call_id, channel, patient_name, patient_phone, language, location_text, request_status) VALUES ('new-direct', 'web_direct', 'New patient', '1234567891', 'bn', 'Pandaveswar', 'pending_claim')"
+            )
+            db.commit()
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        migrated_app.config["DATABASE_PATH"]
+        migration_path.unlink(missing_ok=True)
 
     def test_demo_helper_is_hidden_and_blocked_when_disabled(self):
         headers = self._provider_client(self.provider_ids[0])
@@ -476,7 +659,10 @@ class BookingFlowTests(unittest.TestCase):
         ):
             adapter.match(path, method="POST")
 
-        for asset in ("css/portals.css", "css/user.css", "js/user_portal.js", "js/site_nav.js"):
+        for asset in (
+            "css/portals.css", "css/user.css", "js/user_portal.js", "js/site_nav.js",
+            "js/health_request_tracker.js", "js/health_request_form.js", "js/provider_queue.js",
+        ):
             response = self.client.get(f"/static/{asset}")
             try:
                 self.assertEqual(response.status_code, 200, asset)

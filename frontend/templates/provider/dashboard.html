@@ -26,140 +26,18 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <label for="demo-language">Sample call language</label>
           <select id="demo-language" name="language">
-            <option value="bn">বাংলা</option>
-            <option value="hi">हिन्दी</option>
-            <option value="en">English</option>
+            <option value="bn">বাংলা</option><option value="hi">हिन्दी</option><option value="en">English</option>
           </select>
           <button type="submit">Add sample pending call</button>
           <p id="demo-status" role="status" aria-live="polite"></p>
         </form>
       </section>
       {% endif %}
-      {% for booking in bookings %}
-      <article class="provider-card booking" data-booking-id="{{ booking['id'] }}">
-        <header>
-          <h2>Booking #{{ booking['id'] }}</h2>
-          <div class="badge-stack">
-            {% if booking['channel'] == 'demo' %}<span class="channel-badge channel-demo">Demo sample</span>
-            {% elif booking['channel'] == 'web' %}<span class="channel-badge channel-web">Web Call Request</span>
-            {% else %}<span class="channel-badge channel-voice">AI Voice Call</span>{% endif %}
-            <span class="status-badge status-{{ booking['display_status'] }}" data-status aria-label="Status: {{ booking['display_status']|replace('_', ' ')|title }}">{{ booking['display_status']|replace('_', ' ')|title }}</span>
-          </div>
-        </header>
-        {% if booking['channel'] == 'demo' %}
-          <p><strong>Patient mobile:</strong> Sample only — no real caller number. Do not call.</p>
-          <p class="callback-note">Demo callback line is simulated. Live outbound callbacks may use a rotating voice line; the verified patient mobile remains the contact number.</p>
-        {% else %}
-          <p><strong>Patient's verified mobile:</strong> <a href="tel:{{ booking['patient_phone'] }}">{{ booking['patient_phone'] }}</a></p>
-          <p class="callback-note">Outbound callbacks may use a rotating voice line. The verified mobile shown above remains the patient's contact number.</p>
-        {% endif %}
-        <p><strong>Language:</strong> {{ booking['language']|upper }}</p>
-        <p><strong>Symptoms:</strong> {{ booking['symptoms'] or 'Not provided' }}</p>
-        <p><strong>Location:</strong> {{ booking['location_text'] or 'Not provided' }}</p>
-        {% if booking['preferred_tier'] %}<p><strong>Preferred tier:</strong> <span class="tier-badge tier-{{ booking['preferred_tier'] }}">{{ booking['preferred_tier']|title }}</span></p>{% endif %}
-        <p class="muted">Queue position: {{ booking['position'] }} · {{ booking['created_at'] }}</p>
-        <div class="action-row">
-          {% if booking['display_status'] == 'pending_claim' %}
-            <button type="button" class="primary" data-action="claim">Verify &amp; Claim</button>
-            <button type="button" data-action="pass">Reject &amp; Pass</button>
-          {% elif booking['display_status'] == 'claimed' %}
-            <button type="button" class="primary" data-action="complete">Mark completed</button>
-          {% endif %}
-        </div>
-        <p class="action-result" aria-live="polite"></p>
-      </article>
-      {% else %}<section class="provider-card"><p>No incoming requests or recent booking activity right now.</p></section>{% endfor %}
+      <section id="booking-queue" aria-label="Live booking queue" data-refresh-url="{{ url_for('provider_portal.queue_fragment') }}">
+        {% include "provider/_booking_queue.html" %}
+      </section>
     {% endif %}
   </main>
-  <script>
-    const csrf = document.querySelector('meta[name="csrf-token"]').content;
-    const demoForm = document.getElementById('demo-call-form');
-    demoForm?.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const button = demoForm.querySelector('button[type="submit"]');
-      const status = document.getElementById('demo-status');
-      button.disabled = true;
-      status.textContent = 'Adding one sample call…';
-      try {
-        const response = await fetch(demoForm.action, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Accept': 'application/json' },
-          body: JSON.stringify({ language: demoForm.elements.language.value })
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Could not add the sample call.');
-        status.textContent = `Sample booking #${data.booking_id} added. Refreshing the queue…`;
-        window.location.reload();
-      } catch (error) {
-        status.textContent = error.message;
-        button.disabled = false;
-      }
-    });
-
-    document.querySelectorAll('.booking button[data-action]').forEach((button) => {
-      button.addEventListener('click', async () => {
-        const card = button.closest('.booking');
-        const id = card.dataset.bookingId;
-        const action = button.dataset.action;
-        const result = card.querySelector('.action-result');
-        const badge = card.querySelector('[data-status]');
-        for (const control of card.querySelectorAll('button')) control.disabled = true;
-        try {
-          const response = await fetch(`/provider/api/bookings/${id}/${action}`, {
-            method: 'POST',
-            headers: { 'X-CSRF-Token': csrf, 'Accept': 'application/json' }
-          });
-          const data = await response.json();
-          if (!response.ok) throw new Error(data.error || 'Request failed');
-          const state = action === 'claim' ? 'claimed' : action === 'complete' ? 'completed' : 'passed';
-          badge.textContent = state.replace('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-          badge.className = `status-badge status-${state}`;
-          result.textContent = action === 'claim'
-            ? 'Booking claimed.'
-            : action === 'complete'
-              ? 'Booking marked completed.'
-              : data.next_hospital ? `Passed on. Next facility: ${data.next_hospital}` : 'No further facilities in the queue.';
-          if (action === 'claim') {
-            card.querySelectorAll('[data-action="claim"], [data-action="pass"]').forEach((control) => control.remove());
-            const complete = document.createElement('button');
-            complete.type = 'button';
-            complete.className = 'primary';
-            complete.dataset.action = 'complete';
-            complete.textContent = 'Mark completed';
-            card.querySelector('.action-row').append(complete);
-            complete.addEventListener('click', () => completeBooking(card, csrf));
-          } else if (action === 'pass' || action === 'complete') {
-            card.querySelectorAll('button[data-action]').forEach((control) => control.remove());
-          }
-        } catch (error) {
-          result.textContent = error.message;
-          for (const control of card.querySelectorAll('button')) control.disabled = false;
-        }
-      });
-    });
-
-    async function completeBooking(card, token) {
-      const control = card.querySelector('[data-action="complete"]');
-      if (!control) return;
-      control.disabled = true;
-      const result = card.querySelector('.action-result');
-      const badge = card.querySelector('[data-status]');
-      try {
-        const response = await fetch(`/provider/api/bookings/${card.dataset.bookingId}/complete`, {
-          method: 'POST',
-          headers: { 'X-CSRF-Token': token, 'Accept': 'application/json' }
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Request failed');
-        badge.textContent = 'Completed';
-        badge.className = 'status-badge status-completed';
-        result.textContent = 'Booking marked completed.';
-        control.remove();
-      } catch (error) {
-        result.textContent = error.message;
-        control.disabled = false;
-      }
-    }
-  </script>
+  <script src="{{ url_for('static', filename='js/provider_queue.js') }}" defer></script>
 </body>
 </html>

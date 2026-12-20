@@ -1,0 +1,57 @@
+{% macro booking_card(booking) %}
+  <article class="provider-card booking" data-booking-id="{{ booking['id'] }}">
+    <header>
+      <h3>Booking #{{ booking['id'] }}</h3>
+      <div class="badge-stack">
+        {% if booking['channel'] == 'demo' %}<span class="channel-badge channel-demo">Demo sample</span>
+        {% elif booking['channel'] in ('web', 'web_direct', 'web_call_request') %}<span class="channel-badge channel-web">Web</span>
+        {% else %}<span class="channel-badge channel-voice">Call</span>{% endif %}
+        <span class="status-badge status-{{ booking['display_status'] }}" data-status>{{ booking['display_status']|replace('_', ' ')|title }}</span>
+      </div>
+    </header>
+    {% if booking['channel'] == 'demo' %}
+      <p><strong>Patient:</strong> Demo sample</p>
+      <p><strong>Patient mobile:</strong> Sample only — no real caller number. Do not call.</p>
+    {% else %}
+      <p><strong>Patient:</strong> {{ booking['patient_name'] or 'Caller' }}</p>
+      <p><strong>Patient mobile:</strong> <a href="tel:{{ booking['patient_phone'] }}">{{ booking['patient_phone'] }}</a></p>
+    {% endif %}
+    {% if booking['expires_at'] %}
+      <p class="request-countdown" data-expires-at="{{ booking['expires_at'] }}"><strong>Time remaining:</strong> <span data-countdown>10:00</span></p>
+    {% endif %}
+    <p class="callback-note">Outbound callbacks may use a rotating voice line. The verified mobile shown above remains the patient's contact number.</p>
+    <p><strong>Language:</strong> {{ booking['language']|upper }}</p>
+    <p><strong>Symptoms:</strong> {{ booking['symptoms'] or 'Not provided' }}</p>
+    <p><strong>City / location:</strong> {{ booking['location_text'] or 'Not provided' }}</p>
+    {% if booking['preferred_tier'] %}<p><strong>Preferred tier:</strong> <span class="tier-badge tier-{{ booking['preferred_tier'] }}">{{ booking['preferred_tier']|title }}</span></p>{% endif %}
+    <p class="muted">Queue position: {{ booking['position'] }} · {{ booking['created_at'] }}</p>
+    <div class="action-row">
+      {% if booking['display_status'] == 'pending_claim' %}
+        <button type="button" class="primary" data-action="claim">Verify &amp; Claim</button>
+        <button type="button" data-action="pass">Reject &amp; Pass</button>
+      {% elif booking['display_status'] == 'claimed' %}
+        <button type="button" class="primary" data-action="complete">Mark completed</button>
+      {% elif booking['display_status'] == 'waiting' %}
+        <span class="muted">Waiting for escalation from the current facility.</span>
+      {% endif %}
+    </div>
+    <p class="action-result" aria-live="polite"></p>
+  </article>
+{% endmacro %}
+
+<div class="queue-view">
+  <section aria-labelledby="incoming-requests-title">
+    <h2 id="incoming-requests-title">Incoming / Unclaimed Requests</h2>
+    <div class="queue-cards">
+      {% for booking in incoming_bookings %}{{ booking_card(booking) }}
+      {% else %}<p class="queue-empty">No incoming or unclaimed requests for this facility right now.</p>{% endfor %}
+    </div>
+  </section>
+  <section aria-labelledby="assigned-bookings-title">
+    <h2 id="assigned-bookings-title">Assigned Bookings</h2>
+    <div class="queue-cards">
+      {% for booking in assigned_bookings %}{{ booking_card(booking) }}
+      {% else %}<p class="queue-empty">No claimed or passed bookings to show.</p>{% endfor %}
+    </div>
+  </section>
+</div>

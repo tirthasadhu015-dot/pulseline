@@ -24,6 +24,46 @@
       {% else %}<span class="helpline-number">{{ text.pilot_unconfigured }}</span>{% endif %}
     </section>
 
+    <section class="health-request-card" aria-labelledby="health-request-title">
+      <div>
+        <p class="eyebrow">{{ health_text.timer }} · 10:00</p>
+        <h2 id="health-request-title">{{ health_text.title }}</h2>
+        <p>{{ health_text.intro }}</p>
+      </div>
+      <form id="health-request-form" action="/api/health-requests" method="post" class="health-request-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>{{ health_text.name }}
+          <input name="patient_name" autocomplete="name" maxlength="120" required>
+        </label>
+        <label>{{ health_text.phone }}
+          <input name="patient_phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="40" required>
+        </label>
+        <label>{{ health_text.symptoms }}
+          <textarea name="symptoms" rows="3" maxlength="4000" required></textarea>
+        </label>
+        <label>{{ health_text.city }}
+          <input name="city" value="{{ location }}" autocomplete="address-level2" maxlength="500" required>
+        </label>
+        <label>{{ health_text.tier }}
+          <select name="preferred_tier">
+            <option value="">{{ health_text.any }}</option>
+            <option value="affordable">{{ text.affordable }}</option>
+            <option value="government">{{ text.government }}</option>
+            <option value="private">{{ text.private }}</option>
+          </select>
+        </label>
+        <label>{{ health_text.language }}
+          <select name="language">
+            <option value="bn" {% if language == 'bn' %}selected{% endif %}>বাংলা (BN)</option>
+            <option value="hi" {% if language == 'hi' %}selected{% endif %}>हिन्दी (HI)</option>
+            <option value="en" {% if language == 'en' %}selected{% endif %}>English (EN)</option>
+          </select>
+        </label>
+        <button class="primary" type="submit">{{ health_text.submit }}</button>
+        <p id="health-request-feedback" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
     <section class="panel" aria-labelledby="search-title">
       <h2 id="search-title">{{ text.search_title }}</h2>
       <form method="get" action="{{ url_for('user_portal.portal') }}" class="search-grid">
@@ -118,5 +158,6 @@
     </section>
   </main>
   <script src="{{ url_for('static', filename='js/user_portal.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/health_request_form.js') }}" defer></script>
 </body>
 </html>

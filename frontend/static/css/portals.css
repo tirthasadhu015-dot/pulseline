@@ -110,6 +110,7 @@ dd { margin: 0; font-weight: 600; }
 .status-claimed { color: #115E59; background: #CCFBF1; border-color: #99F6E4; }
 .status-passed { color: #334155; background: #F1F5F9; border-color: #CBD5E1; }
 .status-completed { color: #166534; background: #DCFCE7; border-color: #86EFAC; }
+.status-expired { color: #991B1B; background: #FEE2E2; border-color: #FECACA; }
 .channel-badge { display: inline-flex; align-items: center; min-height: 28px; padding: 4px 9px; border-radius: 999px; color: #334155; background: #F1F5F9; font-size: 13px; font-weight: 700; }
 .channel-demo { color: #115E59; background: #CCFBF1; }
 .channel-web { color: #1E40AF; background: #DBEAFE; }
@@ -130,6 +131,8 @@ dd { margin: 0; font-weight: 600; }
 .provider-card, .admin-card { margin: 16px 0; padding: 16px; box-shadow: 0 4px 16px rgb(15 23 42 / 5%); }
 .provider-card header, .admin-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .callback-note { margin: 12px 0; padding: 10px 12px; border-left: 3px solid var(--government-blue); border-radius: 4px; color: #334155; background: #EFF6FF; font-size: 14px; }
+.request-countdown { display: inline-flex; gap: 8px; align-items: center; padding: 6px 10px; border-radius: 999px; color: #854D0E; background: #FEF3C7; font-variant-numeric: tabular-nums; font-weight: 700; }
+.queue-empty { margin: 16px 0; padding: 16px; color: #334155; background: #F8FAFC; border: 1px solid var(--border-light); border-radius: 12px; }
 .provider-card a[href^="tel:"] { display: inline-flex; align-items: center; min-height: 44px; font-size: 18px; font-weight: 750; font-variant-numeric: tabular-nums; }
 .commission-notice { margin: 10px 0; padding: 14px; border-left: 4px solid var(--private-amber); border-radius: 8px; color: #78350F; background: #FEF3C7; }
 .government-notice { margin: 10px 0; padding: 12px; border-left: 4px solid var(--affordable-green); border-radius: 8px; color: #14532D; background: #DCFCE7; }
