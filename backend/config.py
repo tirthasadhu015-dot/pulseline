@@ -13,7 +13,7 @@ PROJECT_DIR = BASE_DIR.parent
 
 class Config:
     SECRET_KEY = os.getenv("SECRET_KEY") or os.getenv(
-        "FLASK_SECRET_KEY", "development-only-change-me"
+        "FLASK_SECRET_KEY", "pulseline-local-development-key-change-before-deployment"
     )
     PORT = int(os.getenv("PORT", "5000"))
     DATABASE_PATH = os.getenv(
@@ -29,5 +29,7 @@ class Config:
     DEMO_MODE = os.getenv("DEMO_MODE", "false").strip().lower() in {"1", "true", "yes"}
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
-    SESSION_COOKIE_SECURE = not DEBUG
+    SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "false").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
     MAX_CONTENT_LENGTH = 1024 * 1024

@@ -14,6 +14,14 @@ def csrf_token() -> str:
     return token
 
 
+def clear_session_preserving_csrf() -> None:
+    """Clear authentication state without invalidating forms open in other tabs."""
+    token = session.get("_csrf_token")
+    session.clear()
+    if token:
+        session["_csrf_token"] = token
+
+
 def validate_csrf(submitted: str | None) -> None:
     expected = session.get("_csrf_token", "")
     if not submitted or not expected or not hmac.compare_digest(submitted, expected):

@@ -5,7 +5,7 @@ import hmac
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 
 from ..db.connection import get_db
-from ..security import csrf_token, validate_csrf
+from ..security import clear_session_preserving_csrf, csrf_token, validate_csrf
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 VALID_TIERS = {"affordable", "government", "private"}
@@ -45,8 +45,7 @@ def login():
             and hmac.compare_digest(username, configured_username)
             and hmac.compare_digest(password, configured_password)
         ):
-            session.clear()
-            session["_csrf_token"] = csrf_token()
+            clear_session_preserving_csrf()
             session["account_type"] = "admin"
             session["admin_username"] = configured_username
             return redirect(url_for("admin.dashboard"))
@@ -200,6 +199,6 @@ def provider_audit(provider_id: int):
 @admin_bp.post("/logout")
 def logout():
     validate_csrf(request.form.get("csrf_token"))
-    session.clear()
+    clear_session_preserving_csrf()
     flash("Admin session ended.", "success")
     return redirect(url_for("admin.login"))

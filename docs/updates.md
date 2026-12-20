@@ -65,3 +65,21 @@ Verified
 - Added the shared responsive navigation across user, provider, and admin templates, including the three-language switcher and role-aware portal/logout links.
 - Confirmed admin authentication reads `ADMIN_USERNAME` and `ADMIN_PASSWORD` from the environment; the database initializer does not create an admin account. Example values remain documented in `.env.example` and must be replaced for local use.
 - Verified all requested navbar routes render or redirect without 404s, and checked the mobile navigation breakpoint, expanded menu layout, and tap target sizing. Browser-rendered mobile inspection remains unavailable in this environment.
+
+[2026-12-20] - CSRF and Local HTTP Session Fix
+
+Changed files
+
+- `backend/security.py`: added session clearing that retains the current CSRF token across login/logout, avoiding stale-token failures in open forms.
+- `backend/routes/auth.py` and `backend/routes/admin_portal.py`: use CSRF-preserving session transitions; failed login and language changes retain the token.
+- `backend/config.py`: made the development secret fallback stable and made Secure cookies an explicit environment setting, defaulting off for local/LAN HTTP.
+- `.env.example` and `README.md`: documented `SESSION_COOKIE_SECURE=false` for HTTP and `true` for HTTPS deployments.
+- `backend/tests/test_booking_flows.py`: added valid, missing, invalid, stale-after-failed-login, auth-transition, provider registration, language, and cookie-flag checks.
+
+Verification checklist
+
+- [x] All 18 automated tests pass.
+- [x] Rendered user/admin tokens are accepted by their POST routes; missing and incorrect tokens return 400.
+- [x] Login failures and auth transitions preserve CSRF tokens for open forms.
+- [x] HTTP cookies omit `Secure` by default; HTTPS configuration adds it.
+- [x] `git diff --check` passes.

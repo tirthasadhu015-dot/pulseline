@@ -7,7 +7,7 @@ from flask import Blueprint, flash, redirect, render_template, request, session,
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..db.connection import get_db
-from ..security import csrf_token, validate_csrf
+from ..security import clear_session_preserving_csrf, csrf_token, validate_csrf
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 PROVIDER_KINDS = {"hospital", "doctor", "nursing_home"}
@@ -141,8 +141,7 @@ def login():
         if account is None or not check_password_hash(account["password_hash"], password):
             flash("Username or password is incorrect.", "error")
             return render_template("auth/login.html"), 401
-        session.clear()
-        session["_csrf_token"] = csrf_token()
+        clear_session_preserving_csrf()
         session["account_type"] = account_type
         session["account_id"] = account["id"]
         if account_type == "provider":
@@ -165,7 +164,7 @@ def user_dashboard():
         return redirect(url_for("auth.login"))
     user = get_db().execute("SELECT * FROM users WHERE id = ?", (session["account_id"],)).fetchone()
     if user is None:
-        session.clear()
+        clear_session_preserving_csrf()
         return redirect(url_for("auth.login"))
     return redirect(url_for("user_portal.portal"))
 
@@ -173,6 +172,6 @@ def user_dashboard():
 @auth_bp.post("/logout")
 def logout():
     validate_csrf(request.form.get("csrf_token"))
-    session.clear()
+    clear_session_preserving_csrf()
     flash("You have been logged out.", "success")
     return redirect(url_for("auth.login"))

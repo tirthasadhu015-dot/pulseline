@@ -1,4 +1,5 @@
 import unittest
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 import shutil
@@ -44,8 +45,9 @@ class TestConfig:
     DATABASE_PATH = ""
     DEBUG = True
     TESTING = True
-    ADMIN_USERNAME = ""
-    ADMIN_PASSWORD = ""
+    ADMIN_USERNAME = "test-admin"
+    ADMIN_PASSWORD = "test-admin-password"
+    SESSION_COOKIE_SECURE = False
     GNANI_WEBHOOK_SECRET = ""
     LLM_FALLBACK_URL = ""
     LLM_FALLBACK_API_KEY = ""
@@ -124,6 +126,101 @@ class BookingFlowTests(unittest.TestCase):
             session["account_id"] = provider_id
             session["_csrf_token"] = "csrf-test-token"
         return {"X-CSRF-Token": "csrf-test-token"}
+
+    @staticmethod
+    def _token_from(response):
+        match = re.search(
+            r'name="csrf_token" value="([^"]+)"', response.get_data(as_text=True)
+        )
+        if not match:
+            raise AssertionError("Rendered page did not contain a CSRF form token")
+        return match.group(1)
+
+    def test_csrf_tokens_cover_valid_missing_invalid_and_auth_transitions(self):
+        user_page = self.client.get("/register/user")
+        user_token = self._token_from(user_page)
+        missing = self.client.post(
+            "/register/user", data={"name": "Test User", "username": "token-user", "password": "long-test-password"}
+        )
+        invalid = self.client.post(
+            "/register/user",
+            data={"csrf_token": "wrong-token", "name": "Test User", "username": "token-user", "password": "long-test-password"},
+        )
+        self.assertEqual(missing.status_code, 400)
+        self.assertEqual(invalid.status_code, 400)
+        registered = self.client.post(
+            "/register/user",
+            data={"csrf_token": user_token, "name": "Test User", "username": "token-user", "password": "long-test-password"},
+        )
+        self.assertEqual(registered.status_code, 302)
+
+        login_page = self.client.get("/login")
+        login_token = self._token_from(login_page)
+        failed_login = self.client.post(
+            "/login", data={"csrf_token": login_token, "username": "token-user", "password": "wrong-password"}
+        )
+        self.assertEqual(failed_login.status_code, 401)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session["_csrf_token"], login_token)
+        logged_in = self.client.post(
+            "/login", data={"csrf_token": login_token, "username": "token-user", "password": "long-test-password"}
+        )
+        self.assertEqual(logged_in.status_code, 302)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session["_csrf_token"], login_token)
+
+        logout = self.client.post("/logout", data={"csrf_token": login_token})
+        self.assertEqual(logout.status_code, 302)
+
+    def test_admin_provider_registration_and_language_forms_accept_rendered_tokens(self):
+        admin_page = self.client.get("/admin/login")
+        admin_token = self._token_from(admin_page)
+        failed_admin = self.client.post(
+            "/admin/login", data={"csrf_token": admin_token, "username": "test-admin", "password": "wrong-password"}
+        )
+        self.assertEqual(failed_admin.status_code, 401)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session["_csrf_token"], admin_token)
+        admin_login = self.client.post(
+            "/admin/login", data={"csrf_token": admin_token, "username": "test-admin", "password": "test-admin-password"}
+        )
+        self.assertEqual(admin_login.status_code, 302)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session["_csrf_token"], admin_token)
+
+        self.client.post("/admin/logout", data={"csrf_token": admin_token})
+        provider_page = self.client.get("/register/provider")
+        provider_token = self._token_from(provider_page)
+        provider = self.client.post(
+            "/register/provider",
+            data={"csrf_token": provider_token, "facility_name": "Token Clinic", "provider_kind": "hospital",
+                  "username": "token-provider", "password": "long-test-password", "facility_type": "private",
+                  "tier": "private", "commission_rate": "1.0"},
+        )
+        self.assertEqual(provider.status_code, 302)
+
+        language_page = self.client.get("/login")
+        language_token = self._token_from(language_page)
+        language = self.client.post(
+            "/user/language",
+            data={"csrf_token": language_token, "language": "bn", "next": "/login"},
+        )
+        self.assertEqual(language.status_code, 302)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session["_csrf_token"], language_token)
+            self.assertEqual(session["ui_language"], "bn")
+
+    def test_session_cookie_secure_flag_is_explicit_for_http_and_https(self):
+        response = self.client.get("/login")
+        set_cookie = response.headers.get("Set-Cookie", "")
+        self.assertNotIn("; Secure", set_cookie)
+
+        self.app.config["SESSION_COOKIE_SECURE"] = True
+        secure_response = self.app.test_client().get("/login")
+        self.assertIn("; Secure", secure_response.headers.get("Set-Cookie", ""))
+        secure_response.close()
+        self.app.config["SESSION_COOKIE_SECURE"] = False
+        response.close()
 
     def test_duplicate_webhook_creates_one_booking_and_preserves_patient_phone(self):
         first = self._post_call("duplicate-call")

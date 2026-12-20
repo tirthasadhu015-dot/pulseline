@@ -15,6 +15,8 @@ On macOS or Linux, activate with `source .venv/bin/activate` and copy the exampl
 
 Set a private random `SECRET_KEY` and replace the example admin credentials in `.env`. The Admin Portal account is environment-backed (`ADMIN_USERNAME` and `ADMIN_PASSWORD`); the database initializer does not seed an admin user. Start the app with:
 
+`SESSION_COOKIE_SECURE=false` supports local and LAN HTTP. Set it to `true` when HTTPS is enabled in production so browsers only send session cookies over TLS.
+
 ```powershell
 python app.py
 ```
