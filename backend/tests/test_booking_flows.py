@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import io
 import json
+from urllib.error import URLError
 from html.parser import HTMLParser
 from pathlib import Path
 import shutil
@@ -354,6 +355,57 @@ class BookingFlowTests(unittest.TestCase):
         self.assertEqual(stt.status_code, 200)
         self.assertEqual(stt.get_json()["transcript"], "fever and cough")
         self.assertEqual(upstream.call_args.args[0].full_url, "https://api.vachana.ai/stt/v3")
+
+    def test_voice_intake_asks_only_for_missing_fields_and_saves_complete_request(self):
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "intake-csrf"
+        headers = {"X-CSRF-Token": "intake-csrf"}
+        self.app.config["LLM_PRIMARY_URL"] = "https://primary.example.test/chat"
+        self.app.config["LLM_FALLBACK_URL"] = "https://fallback.example.test/chat"
+
+        class StubResponse:
+            def __init__(self, fields): self.fields = fields
+            def __enter__(self): return self
+            def __exit__(self, *_args): return None
+            def read(self, *_args):
+                return json.dumps({"choices": [{"message": {"content": json.dumps(self.fields)}}]}).encode()
+
+        partial = {"symptoms": "fever and cough"}
+        with patch("backend.routes.user_portal.urlopen", return_value=StubResponse(partial)):
+            result = self.client.post("/user/api/voice-assist", json={"language": "en", "transcript": "I have a fever", "collected": {}, "form_values": {}}, headers=headers)
+        self.assertEqual(result.status_code, 200)
+        self.assertFalse(result.get_json()["ready"])
+        self.assertEqual(result.get_json()["missing_fields"][0], "patient_name")
+        self.assertEqual(result.get_json()["question"], "What is the patient's name?")
+
+        complete = {
+            "patient_name": "Asha Mondal", "contact_number": "+919876543210",
+            "symptoms": "fever and cough", "location": "Pandaveswar",
+            "urgency_level": "normal", "hospital_preference": "no preference",
+        }
+        with patch("backend.routes.user_portal.urlopen", side_effect=[URLError("primary offline"), StubResponse(complete)]) as upstream, \
+             patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
+            finished = self.client.post("/user/api/voice-assist", json={"language": "en", "transcript": "Asha, +919876543210, fever and cough, Pandaveswar, normal urgency, no preference", "collected": {"symptoms": "fever and cough"}, "form_values": {}}, headers=headers)
+        self.assertEqual(upstream.call_count, 2)
+        self.assertEqual(finished.status_code, 201)
+        payload = finished.get_json()
+        self.assertTrue(payload["ready"])
+        with self.app.app_context():
+            from backend.db.connection import get_db
+            saved = get_db().execute("SELECT patient_name, patient_phone, symptoms, location_text, urgency_level, request_status FROM bookings WHERE id = ?", (payload["booking_id"],)).fetchone()
+            self.assertEqual(tuple(saved), ("Asha Mondal", "+919876543210", "fever and cough", "Pandaveswar", "normal", "pending_claim"))
+        self._provider_client(self.provider_ids[0])
+        dashboard = self.client.get("/provider/dashboard")
+        self.assertIn(f"Booking #{payload['booking_id']}".encode(), dashboard.data)
+        self.assertIn(b"Urgency:</strong> Normal", dashboard.data)
+
+    def test_llm_voice_mode_uses_media_recorder_path_without_web_speech(self):
+        source = Path("frontend/static/js/user_portal.js").read_text(encoding="utf-8")
+        llm_branch = source.index("if (voiceMode() === 'llm')")
+        recognition_lookup = source.index("const Recognition = window.SpeechRecognition")
+        self.assertLess(llm_branch, recognition_lookup)
+        self.assertIn("new MediaRecorder(stream)", source)
+        self.assertIn("/user/api/voice-assist", source)
 
     def test_voice_tts_timeout_falls_back_after_booking_commit_and_logs_status(self):
         self.app.config["ELEVENLABS_API_KEY"] = "test-key"

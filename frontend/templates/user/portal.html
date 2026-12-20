@@ -112,6 +112,9 @@
       <form id="call-request-form">
         <input type="hidden" name="call_id" id="call-id">
         <input type="hidden" name="language" value="{{ language }}">
+        <label>{{ health_text.name }}
+          <input name="patient_name" type="text" maxlength="120" autocomplete="name">
+        </label>
         <label>{{ text.patient_phone }}
           <input name="patient_phone" type="tel" autocomplete="tel" maxlength="40" required>
         </label>
@@ -120,6 +123,13 @@
         </label>
         <label>{{ text.symptoms }}
           <textarea name="symptoms" rows="3" maxlength="4000">{{ symptoms }}</textarea>
+        </label>
+        <label>{% if language == 'bn' %}&#x099C;&#x09B0;&#x09C1;&#x09B0;&#x09BF;&#x09A4;&#x09BE;{% elif language == 'hi' %}&#x0924;&#x093e;&#x0924;&#x094d;&#x0915;&#x093e;&#x0932;&#x093f;&#x0915;&#x0924;&#x093e;{% else %}Urgency level{% endif %}
+          <select name="urgency_level">
+            <option value="">{% if language == 'bn' %}&#x09A8;&#x09BF;&#x09B6;&#x09CD;&#x099A;&#x09BF;&#x09A4; &#x09A8;&#x09AF;&#x09BC;{% elif language == 'hi' %}&#x092a;&#x0924;&#x093e; &#x0928;&#x0939;&#x0940;&#x0902{% else %}Not sure{% endif %}</option>
+            <option value="normal">{% if language == 'bn' %}&#x09B8;&#x09BE;&#x09A7;&#x09BE;&#x09B0;&#x09A3;{% elif language == 'hi' %}&#x0938;&#x093e;&#x092e;&#x093e;&#x0928;&#x094d;&#x092f{% else %}Normal{% endif %}</option>
+            <option value="emergency">{% if language == 'bn' %}&#x099C;&#x09B0;&#x09C1;&#x09B0;&#x09BF;{% elif language == 'hi' %}&#x0906;&#x092a;&#x093e;&#x0924;&#x0915;&#x093e;&#x0932{% else %}Emergency{% endif %}</option>
+          </select>
         </label>
         <label>{{ text.preferred_tier }}
           <select name="preferred_tier">

@@ -22,6 +22,7 @@
     <p class="callback-note">Outbound callbacks may use a rotating voice line. The verified mobile shown above remains the patient's contact number.</p>
     <p><strong>Language:</strong> {{ booking['language']|upper }}</p>
     <p><strong>Symptoms:</strong> {{ booking['symptoms'] or 'Not provided' }}</p>
+    {% if booking['urgency_level'] %}<p><strong>Urgency:</strong> {{ booking['urgency_level']|title }}</p>{% endif %}
     <p><strong>City / location:</strong> {{ booking['location_text'] or 'Not provided' }}</p>
     {% if booking['preferred_tier'] %}<p><strong>Preferred tier:</strong> <span class="tier-badge tier-{{ booking['preferred_tier'] }}">{{ booking['preferred_tier']|title }}</span></p>{% endif %}
     <p class="muted">Queue position: {{ booking['position'] }} · {{ booking['created_at'] }}</p>

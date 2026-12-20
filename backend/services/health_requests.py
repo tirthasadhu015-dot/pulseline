@@ -38,6 +38,7 @@ def create_health_request(db: sqlite3.Connection, payload: Mapping[str, Any]) ->
             "call_id": call_id,
             "channel": "web_direct",
             "patient_name": patient_name,
+            "urgency_level": str(payload.get("urgency_level") or "").strip()[:40],
             "patient_phone": patient_phone,
             "from_number": "",
             "seat_confirmed": "yes",

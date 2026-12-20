@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     channel TEXT NOT NULL DEFAULT 'voice' CHECK (channel IN ('voice', 'web', 'demo', 'web_direct', 'tollfree_forwarded', 'web_call_request')),
     patient_name TEXT,
     patient_phone TEXT NOT NULL,
+    urgency_level TEXT,
     language TEXT NOT NULL CHECK (language IN ('bn', 'hi', 'en')),
     symptoms TEXT NOT NULL DEFAULT '',
     location_text TEXT NOT NULL,

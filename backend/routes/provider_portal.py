@@ -70,7 +70,7 @@ def _provider_bookings(db, provider_id, *, incoming: bool):
              "(h.provider_id IS NULL AND lower(trim(h.name)) = lower(trim(p.facility_name))))"
     )
     return db.execute(
-        f"""SELECT b.id, b.channel, b.patient_phone, b.language, b.symptoms, b.location_text,
+        f"""SELECT b.id, b.channel, b.patient_phone, b.language, b.symptoms, b.location_text, b.urgency_level,
                   b.patient_name, b.expires_at, b.preferred_tier, b.created_at, h.name AS hospital_name,
                   h.tier AS hospital_tier, bc.position,
                   CASE WHEN bc.completed_at IS NOT NULL THEN 'completed'

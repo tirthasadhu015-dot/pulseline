@@ -169,6 +169,7 @@ The seeder uses the same `DATABASE_PATH` setting as the app and avoids inserting
 | `GNANI_WEBHOOK_DEV_BYPASS` | No (`false`) | Allows unauthenticated webhook calls only when also running with Flask testing/debug or `DEMO_MODE=true`. Keep disabled for deployment. |
 | `GNANI_STT_API_KEY` | No | Optional Vachana STT API key for the stage-demo audio upload; sent server-side in `X-API-Key-ID`. |
 | `GNANI_STT_URL` | No (`https://api.vachana.ai/stt/v3`) | Secure Gnani Vachana STT endpoint. |
+| `GNANI_BASE_URL` / `GNANI_API_KEY` | No | Alternate Vachana base URL and server-side API key names for stage-demo audio transcription. |
 | `ELEVENLABS_WEBHOOK_SECRET` | Required for handoff webhook | Bearer token or `X-Webhook-Token` value accepted by the ElevenLabs call-status webhook. The endpoint is disabled when unset. |
 | `ELEVENLABS_API_KEY` | No | Optional ElevenLabs credential used only for uncached readout generation and IVR asset generation. |
 | `ELEVENLABS_VOICE_ID` | No | ElevenLabs voice used by optional audio features. |
@@ -177,6 +178,8 @@ The seeder uses the same `DATABASE_PATH` setting as the app and avoids inserting
 | `PILOT_HELPLINE` | No | Pilot number displayed in the user portal. The UI labels it as mapping to a future dedicated 1800 toll-free line. |
 | `LLM_FALLBACK_URL` | No | Optional HTTPS JSON endpoint for the stage-demo voice fallback. |
 | `LLM_FALLBACK_API_KEY` | No | Optional Bearer credential for the fallback endpoint. |
+| `LLM_PRIMARY_URL`, `LLM_PRIMARY_API_KEY`, `LLM_PRIMARY_MODEL` | No | First OpenAI-compatible intake extraction endpoint; failures fall through to the configured LLM fallback and then Gemini when configured. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | No | Optional Gemini OpenAI-compatible intake fallback (`gemini-2.5-flash` by default). |
 | `DEMO_MODE` | No | Set `true` to show the provider-side sample request helper. Keep disabled outside demos unless needed. |
 
 `.env.example` contains development placeholders. Do not use those placeholders as production secrets.

@@ -58,6 +58,9 @@ def init_db() -> None:
     if "completed_at" not in candidate_columns:
         connection.execute("ALTER TABLE booking_candidates ADD COLUMN completed_at TEXT")
     _migrate_bookings(connection)
+    booking_columns = {row[1] for row in connection.execute("PRAGMA table_info(bookings)")}
+    if "urgency_level" not in booking_columns:
+        connection.execute("ALTER TABLE bookings ADD COLUMN urgency_level TEXT")
     connection.commit()
 
 
@@ -79,6 +82,7 @@ def _migrate_bookings(connection: sqlite3.Connection) -> None:
         "channel": "channel" if "channel" in columns else "'voice'",
         "patient_name": "patient_name" if "patient_name" in columns else "NULL",
         "patient_phone": "patient_phone",
+        "urgency_level": "urgency_level" if "urgency_level" in columns else "NULL",
         "language": "language",
         "symptoms": "symptoms",
         "location_text": "location_text",
@@ -105,6 +109,7 @@ def _migrate_bookings(connection: sqlite3.Connection) -> None:
                     ('voice', 'web', 'demo', 'web_direct', 'tollfree_forwarded', 'web_call_request')),
                 patient_name TEXT,
                 patient_phone TEXT NOT NULL,
+                urgency_level TEXT,
                 language TEXT NOT NULL CHECK (language IN ('bn', 'hi', 'en')),
                 symptoms TEXT NOT NULL DEFAULT '',
                 location_text TEXT NOT NULL,

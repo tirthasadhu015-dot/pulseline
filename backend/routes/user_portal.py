@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import re
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -392,6 +395,7 @@ def call_request():
     webhook_payload = {
         "call_id": call_id,
         "channel": "web",
+        "patient_name": payload.get("patient_name", ""),
         "patient_phone": payload.get("patient_phone", ""),
         "from_number": "",
         "seat_confirmed": "yes",
@@ -399,6 +403,7 @@ def call_request():
         "symptoms": payload.get("symptoms", ""),
         "location_text": payload.get("location_text", ""),
         "preferred_tier": payload.get("preferred_tier") or None,
+        "urgency_level": payload.get("urgency_level", ""),
     }
     try:
         result = process_gnani_call(get_db(), webhook_payload)
@@ -416,52 +421,203 @@ def voice_assist():
         return jsonify(error="request body must be a JSON object"), 400
     transcript = payload.get("transcript", "")
     language = payload.get("language", "en")
-    if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 4000:
+    if not isinstance(transcript, str) or len(transcript) > 4000:
         return jsonify(error="transcript is required and must be at most 4000 characters"), 400
     if language not in SUPPORTED_LANGUAGES:
         return jsonify(error="language must be bn, hi, or en"), 400
+    known = payload.get("collected", {})
+    if not isinstance(known, dict):
+        known = {}
+    known = {key: value.strip()[:4000] for key, value in known.items() if key in {
+        "symptoms", "patient_name", "contact_number", "location", "urgency_level", "hospital_preference"
+    } and isinstance(value, str) and value.strip()}
+    known.setdefault("symptoms", "")
+    known.setdefault("patient_name", "")
+    known.setdefault("contact_number", "")
+    known.setdefault("location", "")
+    known.setdefault("urgency_level", "")
+    known.setdefault("hospital_preference", "")
+    transcript = transcript.strip()
+    if transcript:
+        model_result = _ask_voice_intake_model(transcript, language, known)
+        if isinstance(model_result, dict):
+            aliases = {
+                "phone": "contact_number", "patient_phone": "contact_number", "contact_number": "contact_number",
+                "city": "location", "district": "location", "location_text": "location", "location": "location",
+                "preferred_tier": "hospital_preference", "hospital_preference": "hospital_preference",
+            }
+            for key in ("symptoms", "patient_name", "urgency_level"):
+                value = model_result.get(key)
+                if isinstance(value, str) and value.strip():
+                    known[key] = value.strip()[:4000]
+            for source, target in aliases.items():
+                value = model_result.get(source)
+                if isinstance(value, str) and value.strip() and not known[target]:
+                    known[target] = value.strip()[:500]
+        _extract_basic_voice_fields(transcript, known)
 
-    endpoint = current_app.config.get("LLM_FALLBACK_URL", "").strip()
-    if not endpoint:
-        return jsonify(error="LLM fallback is not configured; enter the details manually."), 503
-    parsed = urlparse(endpoint)
-    if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
-        return jsonify(error="LLM fallback endpoint must use HTTPS."), 503
+    form_values = payload.get("form_values", {})
+    if isinstance(form_values, dict):
+        for key, target in (("patient_name", "patient_name"), ("patient_phone", "contact_number"),
+                            ("location_text", "location"), ("symptoms", "symptoms"),
+                            ("urgency_level", "urgency_level")):
+            value = form_values.get(key)
+            if isinstance(value, str) and value.strip() and not known[target]:
+                known[target] = value.strip()[:4000]
+        tier = form_values.get("preferred_tier")
+        if isinstance(tier, str) and tier in {"affordable", "government", "private"} and not known["hospital_preference"]:
+            known["hospital_preference"] = tier
 
-    request_body = json.dumps(
-        {
-            "task": "Extract care request fields. Return JSON with symptoms, location_text, and preferred_tier (affordable, government, private, or null). Do not diagnose.",
-            "transcript": transcript.strip(),
-            "language": language,
-        }
-    ).encode("utf-8")
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    api_key = current_app.config.get("LLM_FALLBACK_API_KEY", "")
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    outbound = Request(endpoint, data=request_body, headers=headers, method="POST")
+    emergency = _is_emergency(transcript, language)
+    if emergency and not known["urgency_level"]:
+        known["urgency_level"] = "emergency"
+    if emergency and known["contact_number"]:
+        known["patient_name"] = known["patient_name"] or {"bn": "রোগী", "hi": "मरीज़", "en": "Patient"}[language]
+        known["symptoms"] = known["symptoms"] or transcript or "Emergency request"
+        known["location"] = known["location"] or "Location not provided"
+        known["hospital_preference"] = known["hospital_preference"] or ""
+
+    missing = [key for key in ("symptoms", "patient_name", "contact_number", "location", "urgency_level", "hospital_preference") if not known[key]]
+    if missing:
+        return jsonify(
+            ready=False, collected=known, missing_fields=missing,
+            question=_voice_followup(missing[0], language), emergency=emergency,
+            source="model_or_local_fallback",
+        )
+
+    tier = known["hospital_preference"].lower().strip()
+    if tier in {"no preference", "none", "any", "doesn't matter", "does not matter", "কোনো পছন্দ নেই", "कोई पसंद नहीं"}:
+        tier = ""
+    if tier and tier not in {"affordable", "government", "private"}:
+        return jsonify(ready=False, collected=known, missing_fields=["hospital_preference"],
+                       question=_voice_followup("hospital_preference", language), emergency=emergency)
     try:
-        with urlopen(outbound, timeout=8) as response:
-            result = json.loads(response.read().decode("utf-8"))
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
-        return jsonify(error="LLM fallback is unavailable; enter the details manually."), 502
-    if not isinstance(result, dict):
-        return jsonify(error="LLM fallback returned an invalid response."), 502
-    preferred = result.get("preferred_tier")
-    if preferred not in {None, "", "affordable", "government", "private"}:
-        preferred = None
+        booking = create_health_request(get_db(), {
+            "patient_name": known["patient_name"], "patient_phone": known["contact_number"],
+            "symptoms": known["symptoms"], "city": known["location"], "language": language,
+            "preferred_tier": tier, "urgency_level": known["urgency_level"],
+        })
+    except ValueError as error:
+        return jsonify(ready=False, collected=known, missing_fields=["contact_number"],
+                       question=str(error), emergency=emergency), 200
+
+    reply = {
+        "en": f"Thank you, {known['patient_name']}. Your request is in the provider queue for review.",
+        "bn": f"ধন্যবাদ, {known['patient_name']}। আপনার অনুরোধটি সেবা কেন্দ্রে পাঠানো হয়েছে।",
+        "hi": f"धन्यवाद, {known['patient_name']}। आपका अनुरोध सेवा केंद्र को भेज दिया गया है।",
+    }[language]
+    audio_base64 = None
+    tts_status = "text_fallback"
+    api_key = current_app.config.get("ELEVENLABS_API_KEY", "")
+    voice_id = current_app.config.get("ELEVENLABS_VOICE_ID", "")
+    if api_key and voice_id:
+        try:
+            audio_path, _created = get_or_create_readout(
+                reply, language, api_key=api_key, voice_id=voice_id,
+                cache_dir=Path(current_app.instance_path) / "audio_cache",
+                model_id=current_app.config.get("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2"),
+                output_format=current_app.config.get("ELEVENLABS_OUTPUT_FORMAT", "mp3_44100_128"),
+                timeout_seconds=1.5, retries=0,
+            )
+            audio_base64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
+            tts_status = "ready"
+        except Exception:
+            tts_status = "text_fallback"
     return jsonify(
-        symptoms=str(result.get("symptoms", ""))[:4000],
-        location_text=str(result.get("location_text", ""))[:500],
-        preferred_tier=preferred or "",
+        ready=True, booking_id=booking["booking_id"], collected=known, missing_fields=[],
+        question=reply, emergency=emergency, tts_status=tts_status, audio_base64=audio_base64,
+    ), 201
+
+
+def _voice_followup(field: str, language: str) -> str:
+    prompts = {
+        "symptoms": {"bn": "কী সমস্যা হচ্ছে?", "hi": "क्या परेशानी हो रही है?", "en": "What symptoms are you having?"},
+        "patient_name": {"bn": "রোগীর নাম কী?", "hi": "मरीज़ का नाम क्या है?", "en": "What is the patient's name?"},
+        "contact_number": {"bn": "কোন নম্বরে যোগাযোগ করব?", "hi": "किस नंबर पर संपर्क करें?", "en": "What number can we contact?"},
+        "location": {"bn": "আপনার গ্রাম বা এলাকা কোনটি?", "hi": "आपका गाँव या इलाका कौन सा है?", "en": "Which village or area are you in?"},
+        "urgency_level": {"bn": "এটি কতটা জরুরি?", "hi": "यह कितना ज़रूरी है?", "en": "How urgent is this?"},
+        "hospital_preference": {"bn": "সরকারি, সাশ্রয়ী, বেসরকারি, নাকি কোনো পছন্দ নেই?", "hi": "सरकारी, किफ़ायती, निजी, या कोई पसंद नहीं?", "en": "Government, affordable, private, or no preference?"},
+    }
+    return prompts[field][language]
+
+
+def _is_emergency(transcript: str, language: str) -> bool:
+    text = transcript.lower()
+    markers = {
+        "en": ("emergency", "urgent", "cannot breathe", "chest pain", "unconscious"),
+        "bn": ("জরুরি", "শ্বাস নিতে পারছি না", "বুকে ব্যথা", "অজ্ঞান"),
+        "hi": ("आपातकाल", "तुरंत", "सांस नहीं", "सीने में दर्द", "बेहोश"),
+    }
+    return any(marker in text for marker in markers[language])
+
+
+def _extract_basic_voice_fields(transcript: str, fields: dict) -> None:
+    if not fields["contact_number"]:
+        phone = re.search(r"(?:\+?\d[\d\s()-]{7,}\d)", transcript)
+        if phone:
+            fields["contact_number"] = phone.group(0).strip()
+    if not fields["hospital_preference"]:
+        lower = transcript.lower()
+        for term in ("affordable", "government", "private"):
+            if term in lower:
+                fields["hospital_preference"] = term
+                break
+        if any(term in lower for term in ("no preference", "any hospital", "কোনো পছন্দ নেই", "कोई पसंद नहीं")):
+            fields["hospital_preference"] = "no preference"
+    if not fields["urgency_level"]:
+        lower = transcript.lower()
+        if _is_emergency(transcript, "bn") or _is_emergency(transcript, "hi") or _is_emergency(transcript, "en"):
+            fields["urgency_level"] = "emergency"
+        elif any(word in lower for word in ("normal", "routine", "সাধারণ", "सामान्य")):
+            fields["urgency_level"] = "normal"
+
+
+def _ask_voice_intake_model(transcript: str, language: str, known: dict) -> dict | None:
+    prompts = {"bn": "বাংলায় সংক্ষিপ্ত ও আন্তরিকভাবে কথা বলুন", "hi": "हिंदी में संक्षिप्त और विनम्र रहें", "en": "Be brief and warm in English"}
+    system = (
+        "You are PulseLine's healthcare request intake assistant. Do not diagnose or give medical advice. "
+        "Extract only facts explicitly stated in the latest transcript. Preserve previously collected values. "
+        "Return only a JSON object with keys symptoms, patient_name, contact_number, location, urgency_level, "
+        "hospital_preference. hospital_preference must be affordable, government, private, or no preference. "
+        "Do not invent details. " + prompts[language]
     )
+    candidates = []
+    primary_url = current_app.config.get("LLM_PRIMARY_URL", "").strip()
+    if primary_url:
+        candidates.append((primary_url, current_app.config.get("LLM_PRIMARY_API_KEY", ""), current_app.config.get("LLM_PRIMARY_MODEL", "")))
+    fallback_url = current_app.config.get("LLM_FALLBACK_URL", "").strip()
+    if fallback_url:
+        candidates.append((fallback_url, current_app.config.get("LLM_FALLBACK_API_KEY", ""), ""))
+    gemini_key = current_app.config.get("GEMINI_API_KEY", "")
+    if gemini_key:
+        candidates.append(("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", gemini_key, current_app.config.get("GEMINI_MODEL", "gemini-2.5-flash")))
+    for endpoint, api_key, model in candidates:
+        parsed = urlparse(endpoint)
+        if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
+            continue
+        body = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": json.dumps({"known_fields": known, "latest_transcript": transcript}, ensure_ascii=False)}], "temperature": 0}
+        if model:
+            body["model"] = model
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        try:
+            with urlopen(Request(endpoint, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST"), timeout=5) as response:
+                answer = json.loads(response.read(1024 * 1024).decode("utf-8"))
+            content = answer.get("choices", [{}])[0].get("message", {}).get("content") if isinstance(answer, dict) else None
+            extracted = json.loads(content) if isinstance(content, str) else answer
+            if isinstance(extracted, dict):
+                return extracted
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError, TypeError, IndexError, KeyError, json.JSONDecodeError):
+            continue
+    return None
 
 
 @user_bp.post("/api/voice-stt")
 def voice_stt():
     """Proxy an optional browser audio upload to the configured Gnani Vachana STT API."""
     validate_csrf(request.headers.get("X-CSRF-Token") or request.form.get("csrf_token"))
-    api_key = current_app.config.get("GNANI_STT_API_KEY", "")
+    api_key = current_app.config.get("GNANI_API_KEY", "") or current_app.config.get("GNANI_STT_API_KEY", "")
     if not api_key:
         return jsonify(error="Gnani audio transcription is not configured; type or paste the transcript."), 503
     audio = request.files.get("audio")
@@ -471,7 +627,7 @@ def voice_stt():
     language_code = {"bn": "bn-IN", "hi": "hi-IN", "en": "en-IN"}.get(language)
     if language_code is None:
         return jsonify(error="language must be bn, hi, or en"), 400
-    endpoint = current_app.config.get("GNANI_STT_URL", "https://api.vachana.ai/stt/v3")
+    endpoint = current_app.config.get("GNANI_STT_URL", "") or (current_app.config.get("GNANI_BASE_URL", "https://api.vachana.ai").rstrip("/") + "/stt/v3")
     parsed = urlparse(endpoint)
     if parsed.scheme != "https" or parsed.hostname != "api.vachana.ai":
         return jsonify(error="Gnani STT endpoint must be the secure Vachana API host."), 503

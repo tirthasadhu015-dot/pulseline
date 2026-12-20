@@ -39,6 +39,7 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
     seat_confirmed = _text(payload.get("seat_confirmed"), "seat_confirmed", 8).lower()
     language = _text(payload.get("language"), "language", 2).lower()
     patient_name = _text(payload.get("patient_name"), "patient_name", 120)
+    urgency_level = _text(payload.get("urgency_level"), "urgency_level", 40)
     expires_at = _text(payload.get("expires_at"), "expires_at", 40) or None
     created_at = _text(payload.get("created_at"), "created_at", 40) or None
     request_status = _text(payload.get("request_status"), "request_status", 24) or None
@@ -123,14 +124,15 @@ def process_gnani_call(db: sqlite3.Connection, payload: Mapping[str, Any]) -> di
         status = "offered" if candidates else "exhausted"
         cursor = db.execute(
             """INSERT INTO bookings
-               (call_id, channel, patient_name, patient_phone, language, symptoms, location_text,
+               (call_id, channel, patient_name, patient_phone, urgency_level, language, symptoms, location_text,
                 preferred_tier, status, active_hospital_id, expires_at, request_status, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))""",
             (
                 call_id,
                 channel,
                 patient_name or None,
                 patient_phone,
+                urgency_level or None,
                 language,
                 symptoms,
                 location_text,

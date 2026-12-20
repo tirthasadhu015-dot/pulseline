@@ -100,7 +100,9 @@ Auth & Security: Password hashing (Werkzeug / bcrypt), session/CSRF protection, 
 
 Voice AI: Gnani AI (Bengali, Hindi, English STT/TTS/voice agent).
 
-Stage Demo Fallback: Browser Web Speech API + LLM flow posting to the same /api/bookings queue in case of venue network or call-forwarding delay.
+Stage Demo Fallback: Browser speech where supported; LLM mode uses MediaRecorder and server-side Vachana STT where available, then posts complete intake to the same booking queue. Plain HTTP LAN microphone failures leave the transcript field available for manual entry.
+
+The structured stage intake retains symptoms, patient name, contact number, location, urgency, and facility preference across turns. It asks one concise Bengali, Hindi, or English follow-up for the first missing field and creates a ten-minute `pending_claim` booking through `create_health_request()` once complete. The primary OpenAI-compatible endpoint is tried before the configured LLM fallback and optional Gemini endpoint. A safe local fallback returns a follow-up prompt when all model endpoints fail. Optional ElevenLabs confirmation synthesis runs after the booking commits.
 
 6. Core Data Model (Relational / SQLite Draft)
 

@@ -62,3 +62,11 @@
 - [x] Add optional secured Gnani Vachana audio upload with a graceful missing-key/upstream fallback.
 - [x] Route Process transcript and Request a call back through the shared booking writer for SQLite persistence and Provider Portal visibility.
 - [x] Verify the transcript callback and optional audio STT proxy; record results in `docs/updates.md`.
+
+## Multi-turn stage voice intake
+
+- [x] Make LLM mode bypass Web Speech and use MediaRecorder/Vachana STT where available, with manual transcript fallback on HTTP LAN.
+- [x] Add multilingual intake state for symptoms, patient name, contact number, location, urgency, and hospital preference; ask only for missing values.
+- [x] Try primary OpenAI-compatible LLM, configured fallback, and optional Gemini endpoint without surfacing a dead extraction error.
+- [x] Persist completed intake through the shared booking writer, save urgency, show the request in Provider Portal, and attempt optional post-commit TTS safely.
+- [x] Test partial and complete turns, endpoint fallback retry, Provider visibility, and LLM-mode Web Speech bypass; record manual checks in `docs/updates.md`.

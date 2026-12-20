@@ -29,7 +29,10 @@ class Config:
     GNANI_WEBHOOK_SECRET = os.getenv("GNANI_WEBHOOK_SECRET", "")
     GNANI_WEBHOOK_DEV_BYPASS = os.getenv("GNANI_WEBHOOK_DEV_BYPASS", "false").strip().lower() in {"1", "true", "yes", "on"}
     GNANI_STT_API_KEY = os.getenv("GNANI_STT_API_KEY", "")
-    GNANI_STT_URL = os.getenv("GNANI_STT_URL", "https://api.vachana.ai/stt/v3")
+    GNANI_STT_URL = os.getenv(
+        "GNANI_STT_URL",
+        os.getenv("GNANI_BASE_URL", "https://api.vachana.ai").rstrip("/") + "/stt/v3",
+    )
     ELEVENLABS_WEBHOOK_SECRET = os.getenv("ELEVENLABS_WEBHOOK_SECRET", "")
     ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
     ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "")
@@ -37,6 +40,13 @@ class Config:
     ELEVENLABS_OUTPUT_FORMAT = os.getenv("ELEVENLABS_OUTPUT_FORMAT", "mp3_44100_128")
     LLM_FALLBACK_URL = os.getenv("LLM_FALLBACK_URL", "")
     LLM_FALLBACK_API_KEY = os.getenv("LLM_FALLBACK_API_KEY", "")
+    LLM_PRIMARY_URL = os.getenv("LLM_PRIMARY_URL", "")
+    LLM_PRIMARY_API_KEY = os.getenv("LLM_PRIMARY_API_KEY", "")
+    LLM_PRIMARY_MODEL = os.getenv("LLM_PRIMARY_MODEL", "")
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    GNANI_BASE_URL = os.getenv("GNANI_BASE_URL", "https://api.vachana.ai")
+    GNANI_API_KEY = os.getenv("GNANI_API_KEY", os.getenv("GNANI_STT_API_KEY", ""))
     PILOT_HELPLINE = os.getenv("PILOT_HELPLINE", "")
     DEMO_MODE = os.getenv("DEMO_MODE", "false").strip().lower() in {"1", "true", "yes"}
     SESSION_COOKIE_HTTPONLY = True
