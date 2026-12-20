@@ -2,6 +2,8 @@ import unittest
 import re
 import hashlib
 import hmac
+import io
+import json
 from html.parser import HTMLParser
 from pathlib import Path
 import shutil
@@ -321,6 +323,37 @@ class BookingFlowTests(unittest.TestCase):
         with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
             response = self.client.post("/webhooks/gnani-call", data=raw, content_type="application/json", headers={"X-Gnani-Signature": signature})
         self.assertEqual(response.status_code, 200)
+
+    def test_stage_voice_callback_uses_booking_writer_and_optional_audio_stt(self):
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "voice-csrf"
+        headers = {"X-CSRF-Token": "voice-csrf"}
+        payload = {
+            "call_id": "stage-transcript-booking", "patient_phone": "+919876543212",
+            "language": "en", "location_text": "Pandaveswar", "symptoms": "fever from voice transcript",
+            "preferred_tier": "",
+        }
+        with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
+            created = self.client.post("/user/api/call-request", json=payload, headers=headers)
+        self.assertEqual(created.status_code, 201)
+        booking_id = created.get_json()["booking_id"]
+        provider_headers = self._provider_client(self.provider_ids[0])
+        self.assertIn(f"Booking #{booking_id}".encode(), self.client.get("/provider/dashboard").data)
+
+        self.app.config["GNANI_STT_API_KEY"] = "test-stt-key"
+        class StubResponse:
+            def __enter__(self): return self
+            def __exit__(self, *_args): return None
+            def read(self, *_args): return json.dumps({"transcript": "fever and cough", "detected_language_code": "en-IN"}).encode()
+        with patch("backend.routes.user_portal.urlopen", return_value=StubResponse()) as upstream:
+            stt = self.client.post(
+                "/user/api/voice-stt", headers=provider_headers,
+                data={"language": "en", "audio": (io.BytesIO(b"wav-audio"), "demo.wav", "audio/wav")},
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(stt.status_code, 200)
+        self.assertEqual(stt.get_json()["transcript"], "fever and cough")
+        self.assertEqual(upstream.call_args.args[0].full_url, "https://api.vachana.ai/stt/v3")
 
     def test_voice_tts_timeout_falls_back_after_booking_commit_and_logs_status(self):
         self.app.config["ELEVENLABS_API_KEY"] = "test-key"
@@ -1014,6 +1047,7 @@ class BookingFlowTests(unittest.TestCase):
             "/provider/api/bookings/1/complete",
             "/user/api/call-request",
             "/user/api/voice-assist",
+            "/user/api/voice-stt",
         ):
             adapter.match(path, method="POST")
 

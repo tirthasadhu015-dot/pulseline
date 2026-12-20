@@ -138,6 +138,8 @@
           <label>{{ text.transcript }}
             <textarea id="voice-transcript" rows="2" maxlength="4000"></textarea>
           </label>
+          <label for="voice-audio">Optional audio upload for Gnani STT</label>
+          <input id="voice-audio" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm">
           <button type="button" id="process-transcript">{{ text.process_transcript }}</button>
           <p id="voice-status" class="muted" aria-live="polite"></p>
         </fieldset>

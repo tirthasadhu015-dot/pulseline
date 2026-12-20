@@ -455,3 +455,53 @@ def voice_assist():
         location_text=str(result.get("location_text", ""))[:500],
         preferred_tier=preferred or "",
     )
+
+
+@user_bp.post("/api/voice-stt")
+def voice_stt():
+    """Proxy an optional browser audio upload to the configured Gnani Vachana STT API."""
+    validate_csrf(request.headers.get("X-CSRF-Token") or request.form.get("csrf_token"))
+    api_key = current_app.config.get("GNANI_STT_API_KEY", "")
+    if not api_key:
+        return jsonify(error="Gnani audio transcription is not configured; type or paste the transcript."), 503
+    audio = request.files.get("audio")
+    if audio is None or not audio.filename:
+        return jsonify(error="Choose an audio recording first."), 400
+    language = str(request.form.get("language", "en")).lower()
+    language_code = {"bn": "bn-IN", "hi": "hi-IN", "en": "en-IN"}.get(language)
+    if language_code is None:
+        return jsonify(error="language must be bn, hi, or en"), 400
+    endpoint = current_app.config.get("GNANI_STT_URL", "https://api.vachana.ai/stt/v3")
+    parsed = urlparse(endpoint)
+    if parsed.scheme != "https" or parsed.hostname != "api.vachana.ai":
+        return jsonify(error="Gnani STT endpoint must be the secure Vachana API host."), 503
+
+    audio_bytes = audio.read(1024 * 1024 + 1)
+    if not audio_bytes or len(audio_bytes) > 1024 * 1024:
+        return jsonify(error="Audio must be between 1 byte and 1 MB."), 400
+    filename = Path(audio.filename).name[:120] or "voice-audio.webm"
+    mime = audio.mimetype if audio.mimetype and audio.mimetype.startswith("audio/") else "application/octet-stream"
+    boundary = "pulseline-" + uuid4().hex
+    fields = [("language_code", language_code), ("preferred_language", language_code), ("format", "transcribe")]
+    parts = []
+    for name, value in fields:
+        parts.extend((f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode(),))
+    parts.extend((
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"audio_file\"; filename=\"{filename}\"\r\nContent-Type: {mime}\r\n\r\n".encode(),
+        audio_bytes,
+        f"\r\n--{boundary}--\r\n".encode(),
+    ))
+    outbound = Request(
+        endpoint, data=b"".join(parts),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}", "X-API-Key-ID": api_key, "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(outbound, timeout=12) as response:
+            result = json.loads(response.read(1024 * 1024).decode("utf-8"))
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+        return jsonify(error="Gnani audio transcription is temporarily unavailable; type or paste the transcript."), 502
+    transcript = result.get("transcript", result.get("text", "")) if isinstance(result, dict) else ""
+    if not isinstance(transcript, str) or not transcript.strip():
+        return jsonify(error="Gnani returned no transcript; type or paste the transcript."), 502
+    return jsonify(transcript=transcript.strip()[:4000], language=result.get("detected_language_code", language) if isinstance(result, dict) else language)

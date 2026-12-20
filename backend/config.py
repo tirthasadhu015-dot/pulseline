@@ -28,6 +28,8 @@ class Config:
     ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
     GNANI_WEBHOOK_SECRET = os.getenv("GNANI_WEBHOOK_SECRET", "")
     GNANI_WEBHOOK_DEV_BYPASS = os.getenv("GNANI_WEBHOOK_DEV_BYPASS", "false").strip().lower() in {"1", "true", "yes", "on"}
+    GNANI_STT_API_KEY = os.getenv("GNANI_STT_API_KEY", "")
+    GNANI_STT_URL = os.getenv("GNANI_STT_URL", "https://api.vachana.ai/stt/v3")
     ELEVENLABS_WEBHOOK_SECRET = os.getenv("ELEVENLABS_WEBHOOK_SECRET", "")
     ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
     ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "")

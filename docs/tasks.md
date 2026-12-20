@@ -55,3 +55,10 @@
 - [x] Normalize Gnani ID, phone, transcript, language, location, preference, and incomplete-call fields through the shared SQLite booking writer.
 - [x] Preserve post-commit ElevenLabs synthesis and verify fallback behavior is independent of booking persistence.
 - [x] Test valid, duplicate, invalid-auth, HMAC, and Provider Portal visibility flows; record verification in `docs/updates.md`.
+
+## Stage demo voice input resilience
+
+- [x] Keep transcript entry usable after Web Speech permission, network, microphone, or service failures.
+- [x] Add optional secured Gnani Vachana audio upload with a graceful missing-key/upstream fallback.
+- [x] Route Process transcript and Request a call back through the shared booking writer for SQLite persistence and Provider Portal visibility.
+- [x] Verify the transcript callback and optional audio STT proxy; record results in `docs/updates.md`.

@@ -184,3 +184,10 @@ Fix and verification:
 - Booking and candidate rows are committed by the shared writer before ElevenLabs synthesis starts. Existing cached MP3, bounded timeout/retry, text fallback, and call diagnostics remain intact. The LLM/Gemini-compatible fallback configuration and user voice-assist flow were not changed.
 - Changed files: `.env.example`, `README.md`, `backend/config.py`, `backend/routes/webhooks.py`, `backend/tests/test_booking_flows.py`, `docs/updates.md`, and `docs/tasks.md`.
 - Verification: `python -m unittest backend.tests.test_booking_flows` passed (28 tests), including alias normalization, duplicate delivery, invalid auth, HMAC auth, and provider dashboard visibility.
+
+[2026-12-20] - Stage Demo Voice Input Resilience
+
+- Hardened Browser Speech Recognition errors (`not-allowed`, `network`, `audio-capture`, and `service-not-allowed`) with short inline guidance. The transcript field receives focus and Process transcript remains available for manual entry.
+- Added optional audio file upload to `POST /user/api/voice-stt`, proxied server-side to `https://api.vachana.ai/stt/v3` using `GNANI_STT_API_KEY` (`X-API-Key-ID`). The route validates CSRF, language, file size and endpoint host, and returns a recoverable response when no key or upstream service is available.
+- Process transcript now tries the selected LLM field extraction when requested, falls back to using the transcript as symptoms, and submits the callback form through the existing `/user/api/call-request` handler and shared booking writer. Requests therefore keep existing SQLite persistence, routing, and Provider Portal visibility.
+- Added `GNANI_STT_API_KEY` and `GNANI_STT_URL` placeholders to `.env.example`. Verification: `python -m unittest backend.tests.test_booking_flows` passed (29 tests); focused stage voice pipeline test, `node --check frontend/static/js/user_portal.js`, and `python -m compileall -q backend` passed.

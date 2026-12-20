@@ -16,14 +16,16 @@
 
   const form = document.getElementById('call-request-form');
   if (!form) return;
-  const csrf = document.querySelector('meta[name="csrf-token"]').content;
+  const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const callId = document.getElementById('call-id');
   callId.value = window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const status = document.getElementById('request-status');
+    const submit = form.querySelector('[type="submit"]');
     const values = Object.fromEntries(new FormData(form).entries());
+    submit.disabled = true;
     try {
       const response = await fetch('/user/api/call-request', {
         method: 'POST',
@@ -33,65 +35,111 @@
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not send the request.');
       status.textContent = data.message;
-      form.querySelector('[type="submit"]').disabled = true;
     } catch (error) {
       status.textContent = error.message;
+    } finally {
+      submit.disabled = false;
     }
   });
 
   const voiceButton = document.getElementById('start-voice');
   const processButton = document.getElementById('process-transcript');
   const transcript = document.getElementById('voice-transcript');
+  const audioInput = document.getElementById('voice-audio');
   const voiceStatus = document.getElementById('voice-status');
   const recognitionType = window.SpeechRecognition || window.webkitSpeechRecognition;
   const languageCode = { bn: 'bn-IN', hi: 'hi-IN', en: 'en-IN' };
   const selectedLanguage = form.elements.language.value;
-  const voiceMessages = {
-    en: { processing: 'Processing voice text…', unavailable: 'Speech recognition is unavailable here. Type into the transcript box.', listening: 'Listening…', failed: 'Speech recognition failed. You can type the transcript instead.', review: 'Details filled in. Review them before sending.', added: 'Transcript added to symptoms. Review it before sending.' },
-    bn: { processing: 'ভয়েসের লেখা প্রক্রিয়া হচ্ছে…', unavailable: 'এখানে স্পিচ রিকগনিশন নেই। ট্রান্সক্রিপ্ট লিখুন।', listening: 'শোনা হচ্ছে…', failed: 'স্পিচ রিকগনিশন ব্যর্থ হয়েছে। ট্রান্সক্রিপ্ট লিখে দিন।', review: 'তথ্য পূরণ হয়েছে। পাঠানোর আগে দেখে নিন।', added: 'উপসর্গে ট্রান্সক্রিপ্ট যোগ হয়েছে। পাঠানোর আগে দেখে নিন।' },
-    hi: { processing: 'आवाज़ का पाठ संसाधित हो रहा है…', unavailable: 'यहां स्पीच रिकग्निशन उपलब्ध नहीं है। ट्रांसक्रिप्ट लिखें।', listening: 'सुन रहा है…', failed: 'स्पीच रिकग्निशन विफल हुआ। ट्रांसक्रिप्ट लिख सकते हैं।', review: 'जानकारी भर दी गई है। भेजने से पहले जांचें।', added: 'लक्षणों में ट्रांसक्रिप्ट जोड़ दिया गया है। भेजने से पहले जांचें।' }
-  }[selectedLanguage] || { processing: 'Processing…', unavailable: 'Speech recognition unavailable.', listening: 'Listening…', failed: 'Speech recognition failed.', review: 'Review details before sending.', added: 'Review the transcript before sending.' };
 
-  async function sendToLlm() {
-    voiceStatus.textContent = voiceMessages.processing;
+  async function transcribeAudio(file) {
+    const body = new FormData();
+    body.append('audio', file);
+    body.append('language', selectedLanguage);
+    const response = await fetch('/user/api/voice-stt', {
+      method: 'POST', headers: { 'X-CSRF-Token': csrf, 'Accept': 'application/json' }, body
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Audio transcription is unavailable.');
+    return data.transcript;
+  }
+
+  async function extractFields(text) {
     try {
       const response = await fetch('/user/api/voice-assist', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Accept': 'application/json' },
-        body: JSON.stringify({ transcript: transcript.value, language: selectedLanguage })
+        body: JSON.stringify({ transcript: text, language: selectedLanguage })
       });
+      if (!response.ok) return false;
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Voice fallback is unavailable.');
-      form.elements.symptoms.value = data.symptoms || transcript.value;
+      form.elements.symptoms.value = data.symptoms || text;
       if (data.location_text) form.elements.location_text.value = data.location_text;
       if (data.preferred_tier) form.elements.preferred_tier.value = data.preferred_tier;
-      voiceStatus.textContent = voiceMessages.review;
-    } catch (error) {
-      voiceStatus.textContent = error.message;
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
-  processButton.addEventListener('click', sendToLlm);
+  processButton.addEventListener('click', async () => {
+    processButton.disabled = true;
+    try {
+      if (!transcript.value.trim() && audioInput.files?.[0]) {
+        voiceStatus.textContent = 'Transcribing audio…';
+        transcript.value = await transcribeAudio(audioInput.files[0]);
+      }
+      const text = transcript.value.trim();
+      if (!text) {
+        voiceStatus.textContent = 'Enter a transcript or choose an audio file to continue.';
+        transcript.focus();
+        return;
+      }
+      const llmMode = form.querySelector('[name="voice-mode"]:checked')?.value === 'llm';
+      if (!llmMode || !(await extractFields(text))) form.elements.symptoms.value = text;
+      voiceStatus.textContent = 'Sending your request…';
+      form.requestSubmit();
+    } catch (error) {
+      voiceStatus.textContent = `${error.message} You can type or paste the transcript instead.`;
+      transcript.focus();
+    } finally {
+      processButton.disabled = false;
+    }
+  });
+
   voiceButton.addEventListener('click', () => {
     if (!recognitionType) {
-      voiceStatus.textContent = voiceMessages.unavailable;
+      voiceStatus.textContent = 'Speech recognition is unavailable. Type a transcript or choose an audio file.';
+      transcript.focus();
+      processButton.disabled = false;
       return;
     }
     const recognition = new recognitionType();
     recognition.lang = languageCode[selectedLanguage] || 'en-IN';
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
-    voiceStatus.textContent = voiceMessages.listening;
-    recognition.onresult = async (event) => {
+    voiceStatus.textContent = 'Listening…';
+    recognition.onresult = (event) => {
       transcript.value = event.results[0][0].transcript;
-      const mode = form.querySelector('[name="voice-mode"]:checked').value;
-      if (mode === 'llm') await sendToLlm();
-      else {
-        form.elements.symptoms.value = transcript.value;
-        voiceStatus.textContent = voiceMessages.added;
-      }
+      form.elements.symptoms.value = transcript.value;
+      voiceStatus.textContent = 'Transcript ready. Press Process transcript to send your request.';
     };
-    recognition.onerror = () => { voiceStatus.textContent = voiceMessages.failed; };
-    recognition.start();
+    recognition.onerror = (event) => {
+      const messages = {
+        'not-allowed': 'Microphone permission was blocked.',
+        network: 'Speech service could not connect.',
+        'audio-capture': 'No microphone was found.',
+        'service-not-allowed': 'Speech service is unavailable.'
+      };
+      voiceStatus.textContent = `${messages[event.error] || 'Speech recognition could not start.'} Type a transcript or choose an audio file.`;
+      processButton.disabled = false;
+      transcript.focus();
+    };
+    try {
+      recognition.start();
+    } catch (_) {
+      voiceStatus.textContent = 'Speech recognition could not start. Type a transcript or choose an audio file.';
+      processButton.disabled = false;
+      transcript.focus();
+    }
   });
 })();
