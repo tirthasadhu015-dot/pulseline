@@ -54,6 +54,21 @@ def dashboard():
 def _provider_bookings(db, provider_id, *, incoming: bool):
     candidate_statuses = ("offered", "waiting") if incoming else ("claimed", "passed")
     booking_status = "AND b.status = 'offered'" if incoming else ""
+    hospital_join = (
+        "h.provider_id = p.id OR h.provider_id IS NULL OR "
+        "lower(trim(h.name)) = lower(trim(p.facility_name))"
+        if incoming
+        else "h.provider_id = p.id OR "
+             "(h.provider_id IS NULL AND lower(trim(h.name)) = lower(trim(p.facility_name)))"
+    )
+    provider_scope = (
+        "(h.provider_id = p.id OR "
+        "(h.provider_id IS NULL AND lower(trim(h.name)) = lower(trim(p.facility_name)) ) OR "
+        "(h.provider_id IS NULL AND bc.status = 'offered' AND b.active_hospital_id = h.id))"
+        if incoming
+        else "(h.provider_id = p.id OR "
+             "(h.provider_id IS NULL AND lower(trim(h.name)) = lower(trim(p.facility_name))))"
+    )
     return db.execute(
         f"""SELECT b.id, b.channel, b.patient_phone, b.language, b.symptoms, b.location_text,
                   b.patient_name, b.expires_at, b.preferred_tier, b.created_at, h.name AS hospital_name,
@@ -63,12 +78,11 @@ def _provider_bookings(db, provider_id, *, incoming: bool):
                        WHEN bc.status = 'waiting' THEN 'waiting'
                        ELSE bc.status END AS display_status
            FROM providers p
-           JOIN hospitals h ON (h.provider_id = p.id OR
-                               (h.provider_id IS NULL AND lower(trim(h.name)) = lower(trim(p.facility_name))))
+           JOIN hospitals h ON ({hospital_join})
            JOIN booking_candidates bc ON bc.hospital_id = h.id
                 AND bc.status IN (?, ?)
            JOIN bookings b ON b.id = bc.booking_id
-           WHERE p.id = ? AND h.is_active = 1
+           WHERE p.id = ? AND h.is_active = 1 AND {provider_scope}
              AND COALESCE(b.request_status, '') != 'expired'
              {booking_status}
            ORDER BY b.created_at DESC, b.id DESC""",
@@ -125,14 +139,16 @@ def _current_offer(db, provider_id: int, booking_id: int):
     return db.execute(
         """SELECT bc.booking_id, bc.hospital_id, bc.position, h.name AS hospital_name
            FROM providers p
-           JOIN hospitals h ON (h.provider_id = p.id OR
-                               (h.provider_id IS NULL AND lower(trim(h.name)) = lower(trim(p.facility_name))))
+           JOIN hospitals h ON (h.provider_id = p.id OR h.provider_id IS NULL OR
+                               lower(trim(h.name)) = lower(trim(p.facility_name)))
            JOIN booking_candidates bc ON bc.hospital_id = h.id
            JOIN bookings b ON b.id = bc.booking_id
            WHERE p.id = ? AND b.id = ? AND b.status = 'offered'
              AND COALESCE(b.request_status, '') != 'expired'
              AND (b.expires_at IS NULL OR b.expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
              AND b.active_hospital_id = h.id AND bc.status = 'offered' AND h.is_active = 1
+             AND (h.provider_id = p.id OR h.provider_id IS NULL OR
+                  lower(trim(h.name)) = lower(trim(p.facility_name)))
            LIMIT 1""",
         (provider_id, booking_id),
     ).fetchone()
@@ -151,6 +167,10 @@ def claim_booking(booking_id: int):
     if offer is None:
         db.commit()
         return jsonify(error="booking is not currently offered to this facility"), 404
+    db.execute(
+        "UPDATE hospitals SET provider_id = ? WHERE id = ? AND provider_id IS NULL",
+        (provider["id"], offer["hospital_id"]),
+    )
     db.execute(
         "UPDATE booking_candidates SET status = 'claimed' WHERE booking_id = ? AND hospital_id = ? AND status = 'offered'",
         (booking_id, offer["hospital_id"]),

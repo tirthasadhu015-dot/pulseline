@@ -369,6 +369,70 @@ class BookingFlowTests(unittest.TestCase):
             ).fetchone()
             self.assertEqual(stored["status"], "claimed")
 
+    def test_unlinked_new_health_request_is_visible_and_claimable_by_logged_in_provider(self):
+        from werkzeug.security import generate_password_hash
+
+        provider_id = self.provider_ids[0]
+        with self.app.app_context():
+            from backend.db.connection import get_db
+
+            db = get_db()
+            db.execute(
+                "UPDATE providers SET facility_name = ?, password_hash = ? WHERE id = ?",
+                ("Unmatched Clinic", generate_password_hash("test-provider-pass"), provider_id),
+            )
+            db.commit()
+
+        login_page = self.client.get("/login")
+        login = self.client.post(
+            "/login",
+            data={
+                "csrf_token": self._token_from(login_page),
+                "account_type": "provider",
+                "username": "provider-affordable-near",
+                "password": "test-provider-pass",
+            },
+        )
+        self.assertEqual(login.status_code, 302)
+        landing = self.client.get("/")
+        created = self.client.post(
+            "/api/health-requests",
+            data={
+                "csrf_token": self._token_from(landing),
+                "patient_name": "Unlinked Queue Example",
+                "patient_phone": "+919876543210",
+                "symptoms": "Persistent fever",
+                "city": "Pandaveswar",
+                "preferred_tier": "",
+                "language": "en",
+            },
+        )
+        self.assertEqual(created.status_code, 303)
+        booking_id = int(created.headers["Location"].rsplit("/", 1)[1])
+        dashboard = self.client.get("/provider/dashboard")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn(f"Booking #{booking_id}".encode(), dashboard.data)
+        self.assertIn(b"Unlinked Queue Example", dashboard.data)
+
+        with self.client.session_transaction() as session:
+            csrf = session["_csrf_token"]
+        claimed = self.client.post(
+            f"/provider/api/bookings/{booking_id}/claim",
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(claimed.status_code, 200)
+        with self.app.app_context():
+            from backend.db.connection import get_db
+
+            db = get_db()
+            row = db.execute(
+                """SELECT b.status, h.provider_id FROM bookings b
+                   JOIN hospitals h ON h.id = b.active_hospital_id WHERE b.id = ?""",
+                (booking_id,),
+            ).fetchone()
+            self.assertEqual(row["status"], "claimed")
+            self.assertEqual(row["provider_id"], provider_id)
+
     def test_provider_dashboard_does_not_repeat_commission_disclosure(self):
         self._provider_client(self.provider_ids[0])
         response = self.client.get("/provider/dashboard")

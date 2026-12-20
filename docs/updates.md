@@ -111,3 +111,33 @@ Verification checklist
 - Changed `backend/config.py` and `backend/db/seed_hospitals.py` so relative database paths resolve from the project root and the seeder honors `DATABASE_PATH`; the seed command reports the actual target.
 - Added `backend/tests/test_database_paths.py` and booking flow coverage for voice booking persistence, provider visibility, and claim status persistence.
 - Verification: full automated suite, simulation script, provider queue JavaScript syntax, and `git diff --check`.
+
+[2026-12-20] - Runtime Diagnosis: Unlinked Facilities Hid New Bookings
+
+Evidence from the project runtime (before the query fix):
+
+- `create_app()` loaded `DATABASE_PATH` as `C:\Users\TIRTHA SADHU\OneDrive\Desktop\Pulseline\instance\pulseline.sqlite3`; `get_db()` opens exactly `current_app.config['DATABASE_PATH']`. The app factory runs `init_db()` on that same path.
+- SQLite files found before cleanup: `instance/pulseline.sqlite3` (runtime DB) and `backend/tests/.test-452b10bb242c434a843ab2c17f4aa2bf.sqlite3` (ignored test artifact, created 2026-12-20 00:40:41, not used by the app). Removed that stale test artifact. The simulator creates its own temporary test DB. Runtime counts were calls=3, bookings=3, booking_candidates=12, hospitals=4, providers=1.
+- The approved runtime provider was id=1, facility name `DR. Ashok`. The newest booking was id=3, channel=`web_direct`, status=`offered`, request_status=`pending_claim`, active_hospital_id=3, created_at=`2026-12-20T04:29:58Z`; its hospital was `VijaySudha Healthcare, Pandaveswar`, provider_id=NULL.
+- The previous Provider Portal query joined hospitals only where `h.provider_id = p.id` or an unlinked hospital name exactly matched `p.facility_name`. Neither condition matched the active hospital, so the dashboard and queue fragment returned no booking despite the write being committed to the runtime DB.
+- After the fix, the actual configured DB query returned booking id=3 once as `pending_claim` for provider id=1.
+
+Booking write contract:
+
+- `POST /api/health-requests` (`backend/app.py` URL rule; handler in `backend/routes/user_portal.py`) validates input, then calls `create_health_request()` → `process_gnani_call()`. SQL inserts a `calls` row (`patient_mobile`, `patient_phone`, `from_number`, `language`, symptoms/location/preference, status=`booking_created`), a `bookings` row (`channel='web_direct'`, status=`offered` when a candidate exists, `active_hospital_id`=first ranked hospital, `request_status='pending_claim'`, created_at from the request or `CURRENT_TIMESTAMP`), and one `booking_candidates` row per ranked hospital (`hospital_id`, one-based position, candidate status=`offered` for first and `waiting` after). The transaction commits in `process_gnani_call()`.
+- `POST /webhooks/gnani-call` uses the same `process_gnani_call()` write and DB connection; voice webhook channel is normally `voice` or normalized from `tollfree_forwarded` to call channel `voice`. Booking channel retains the submitted supported channel. Initial booking status is `offered` if candidates exist, else `exhausted`; request_status may be NULL. `created_at` uses the supplied timestamp or SQLite `CURRENT_TIMESTAMP`.
+- `POST /user/api/call-request` calls the same processor with channel=`web`; `POST /provider/api/demo/pending-claim` calls `create_demo_booking()` which inserts calls/bookings/candidates and commits with channel=`demo`. The voice-assist endpoint only parses speech and does not insert a booking.
+- Booking columns do not include `provider_id`, `hospital_id`, `user_id`, `district`, or `region`. Hospital ownership is `hospitals.provider_id`; the active facility is `bookings.active_hospital_id`; ranked associations are `booking_candidates.hospital_id`. Language is stored on calls and bookings. No booking `user_id` is written.
+
+Provider Portal reads and access:
+
+- `GET /provider/dashboard` checks session `account_type='provider'`, loads provider by `session.account_id`, and renders `provider/dashboard.html`. Unapproved providers receive empty incoming/assigned lists. Approved providers expire timed-out requests, then query incoming and assigned bookings.
+- `GET /provider/api/queue-fragment` repeats the provider session and approved-status checks and returns `provider/_booking_queue.html` with `incoming_bookings` and `assigned_bookings`.
+- Both views use `_provider_bookings()`: joins providers → hospitals → booking_candidates → bookings; incoming candidate states are offered/waiting and booking status must be offered; assigned candidate states are claimed/passed. Expired requests are excluded. Results order by `b.created_at DESC, b.id DESC`, with no SQL limit. The template renders both lists in separate sections; five-second refresh replaces the full queue fragment.
+- `POST /provider/api/bookings/<id>/claim` and `/pass` require a provider session, approved provider, and CSRF token. They select the live offered candidate for the active hospital, enforce expiry and active status, then update candidate and booking status transactionally. `POST /provider/api/bookings/<id>/complete` requires the claimed candidate owned by the current provider. `POST /provider/api/demo/pending-claim` also requires approved provider access and `DEMO_MODE`.
+
+Fix and verification:
+
+- Incoming reads now include the active offered candidate at an unlinked active hospital (`h.provider_id IS NULL`), while linked hospitals remain provider-scoped. Waiting candidates for unlinked hospitals are not fanned out as claimable cards. Claiming an unlinked active offer binds that hospital to the approved claiming provider inside the existing immediate transaction; concurrent claims still serialize and the second provider cannot claim the now-owned offer.
+- Added a Flask client regression that logs in through `/login`, creates a request through `/api/health-requests` with a provider name that does not match a hospital, asserts the booking id and patient name appear on `/provider/dashboard`, then claims it and checks both booking status and hospital provider_id.
+- Manual runtime query after fix returned booking id=3 once. Verification: all 24 automated tests passed; `python backend/scripts/simulate_gnani_call.py` passed; `node --check frontend/static/js/provider_queue.js` passed; `git diff --check` passed (Git reported only existing LF/CRLF normalization notices).
