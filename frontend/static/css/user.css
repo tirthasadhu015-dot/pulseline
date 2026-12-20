@@ -75,6 +75,18 @@ th, td { padding: .8rem; border-bottom: 1px solid var(--line); text-align: left;
 th { background: #edf4fa; }
 .callback-panel form { display: grid; gap: 1rem; }
 .voice-tools { display: grid; gap: .75rem; border: 1px solid var(--line); border-radius: 10px; padding: 1rem; }
+.voice-question { padding: 1rem; border-left: 4px solid var(--teal); border-radius: 8px; background: #f0fdfa; color: #0f172a; font-size: 1.05rem; font-weight: 650; }
+.voice-playback-badge { display: inline-flex; width: fit-content; align-items: center; padding: .3rem .65rem; border-radius: 999px; background: #e2e8f0; color: #0f172a; font-size: .875rem; font-weight: 700; }
+.voice-playback-badge[data-provider="elevenlabs"] { background: #ccfbf1; color: #115e59; }
+.voice-playback-badge[data-provider="browser-tts"] { background: #dbeafe; color: #1e40af; }
+.voice-playback-badge[data-provider="error"] { background: #fee2e2; color: #991b1b; }
+.voice-conversation { display: grid; gap: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1.5rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.voice-conversation li { line-height: 1.5; }
+.conversation-assistant strong { color: #0f766e; }
+.conversation-user strong { color: #1d4ed8; }
+.voice-intake-review { display: grid; gap: .75rem; padding: 1rem; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.voice-intake-review h3 { margin: 0; }
+#voice-question-audio { width: 100%; }
 .inline-choice { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
 .inline-choice input { width: auto; }
 .muted { color: var(--muted); }

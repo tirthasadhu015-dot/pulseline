@@ -172,7 +172,8 @@ The seeder uses the same `DATABASE_PATH` setting as the app and avoids inserting
 | `GNANI_BASE_URL` / `GNANI_API_KEY` | No | Alternate Vachana base URL and server-side API key names for stage-demo audio transcription. |
 | `ELEVENLABS_WEBHOOK_SECRET` | Required for handoff webhook | Bearer token or `X-Webhook-Token` value accepted by the ElevenLabs call-status webhook. The endpoint is disabled when unset. |
 | `ELEVENLABS_API_KEY` | No | Optional ElevenLabs credential used only for uncached readout generation and IVR asset generation. |
-| `ELEVENLABS_VOICE_ID` | No | ElevenLabs voice used by optional audio features. |
+| `ELEVENLABS_VOICE_ID` | No | Default ElevenLabs voice used by optional audio features. |
+| `ELEVENLABS_VOICE_ID_BN`, `ELEVENLABS_VOICE_ID_HI`, `ELEVENLABS_VOICE_ID_EN` | No | Optional per-language voice IDs for conversational intake playback; each falls back to `ELEVENLABS_VOICE_ID`. |
 | `ELEVENLABS_MODEL_ID` | No | TTS model; defaults to `eleven_multilingual_v2`. |
 | `ELEVENLABS_OUTPUT_FORMAT` | No | MP3 output format; defaults to `mp3_44100_128`. |
 | `PILOT_HELPLINE` | No | Pilot number displayed in the user portal. The UI labels it as mapping to a future dedicated 1800 toll-free line. |

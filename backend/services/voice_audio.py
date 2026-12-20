@@ -19,14 +19,18 @@ STATIC_ROOT = PROJECT_ROOT / "frontend" / "static"
 class VoiceAudioError(RuntimeError):
     """A safe, user-readable synthesis failure without request credentials."""
 
-    def __init__(self, reason: str, message: str):
+    def __init__(self, reason: str, message: str, *, status_code: int | None = None, request_id: str | None = None):
         super().__init__(message)
         self.reason = reason
         self.safe_message = message
+        self.status_code = status_code
+        self.request_id = request_id
 
 
 def _request_audio(request: Request, *, timeout_seconds: float, retries: int) -> bytes:
     last_error: Exception | None = None
+    last_status: int | None = None
+    last_request_id: str | None = None
     for _attempt in range(max(0, retries) + 1):
         try:
             with urlopen(request, timeout=max(0.1, timeout_seconds)) as response:
@@ -35,28 +39,46 @@ def _request_audio(request: Request, *, timeout_seconds: float, retries: int) ->
                 raise VoiceAudioError("empty_response", "ElevenLabs returned empty audio. Try again.")
             return audio_bytes
         except HTTPError as error:
+            last_status = error.code
+            last_request_id = _safe_request_id(error.headers)
             if error.code in {401, 403}:
                 error.close()
                 raise VoiceAudioError(
-                    "invalid_api_key", "ElevenLabs rejected the API credentials. Check ELEVENLABS_API_KEY."
+                    "invalid_api_key", "ElevenLabs could not authorize the audio request.",
+                    status_code=last_status, request_id=last_request_id,
                 ) from None
             if error.code == 429:
                 error.close()
                 raise VoiceAudioError(
-                    "rate_limited", "ElevenLabs is rate-limiting audio requests. Please try again shortly."
+                    "rate_limited", "ElevenLabs is rate-limiting audio requests. Please try again shortly.",
+                    status_code=last_status, request_id=last_request_id,
                 ) from None
             if 400 <= error.code < 500:
                 error.close()
                 raise VoiceAudioError(
-                    "request_rejected", "ElevenLabs could not process this audio request. Check the voice and model settings."
+                    "request_rejected", "ElevenLabs could not process this audio request. Check the voice and model settings.",
+                    status_code=last_status, request_id=last_request_id,
                 ) from None
             error.close()
             last_error = error
         except (URLError, TimeoutError, OSError) as error:
             last_error = error
-    raise VoiceAudioError(
-        "network_error", "ElevenLabs audio is temporarily unavailable. Use the text or device speech fallback."
-    ) from last_error
+    if last_status is not None:
+        raise VoiceAudioError(
+            "upstream_error", "ElevenLabs audio is temporarily unavailable.",
+            status_code=last_status, request_id=last_request_id,
+        ) from last_error
+    raise VoiceAudioError("network_error", "ElevenLabs audio is temporarily unavailable.") from last_error
+
+
+def _safe_request_id(headers: Any) -> str | None:
+    if headers is None:
+        return None
+    raw = headers.get("request-id") or headers.get("x-request-id") or headers.get("xi-request-id")
+    if not isinstance(raw, str):
+        return None
+    safe = re.sub(r"[^A-Za-z0-9._:-]", "", raw)[:120]
+    return safe or None
 LANGUAGES = ("bn", "hi", "en")
 PROMPTS: dict[str, dict[str, str]] = {
     "welcome": {

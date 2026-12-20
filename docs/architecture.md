@@ -104,6 +104,8 @@ Stage Demo Fallback: Browser speech where supported; LLM mode uses MediaRecorder
 
 The structured stage intake retains symptoms, patient name, contact number, location, urgency, and facility preference across turns. It asks one concise Bengali, Hindi, or English follow-up for the first missing field and creates a ten-minute `pending_claim` booking through `create_health_request()` once complete. The primary OpenAI-compatible endpoint is tried before the configured LLM fallback and optional Gemini endpoint. A safe local fallback returns a follow-up prompt when all model endpoints fail. Optional ElevenLabs confirmation synthesis runs after the booking commits.
 
+Question playback reads `ELEVENLABS_API_KEY`, the language-specific `ELEVENLABS_VOICE_ID_BN|HI|EN` with `ELEVENLABS_VOICE_ID` fallback, and `ELEVENLABS_MODEL_ID` (default `eleven_multilingual_v2`). Successful MP3 playback uses an object URL and revokes it when playback ends. Missing credentials or provider errors return JSON with `fallback='browser_tts'`; upstream HTTP failures log only status code and provider request ID. The frontend marks ElevenLabs, Browser TTS, or Error visibly.
+
 6. Core Data Model (Relational / SQLite Draft)
 
 users: id, name, phone, email, preferred_lang, password_hash, created_at
@@ -130,6 +132,10 @@ GET /requests/<id>, GET /api/requests/<id>/status — Ten-minute live health req
 
 POST /webhooks/gnani-call — Idempotent Gnani AI call completion webhook
 POST /webhooks/elevenlabs/call-status — Authenticated disconnect/incomplete-intake handoff
+
+POST /api/voice-agent/turn — Session-backed, multilingual intake turn; accepts transcript or audio and returns current fields plus the next question
+POST /api/voice-agent/speak — Cached ElevenLabs MP3 question playback (`audio/mpeg`, `Cache-Control: no-store`) with structured browser speech fallback
+POST /api/voice-agent/submit — Validates edited intake, writes through the shared health-request service, and returns the live tracker URL
 
 GET /provider/dashboard, POST /api/bookings/<id>/claim, POST /api/bookings/<id>/pass — Provider verification queue
 

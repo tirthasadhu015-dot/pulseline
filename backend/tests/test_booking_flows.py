@@ -13,6 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from backend.app import create_app
+from backend.services.voice_audio import VoiceAudioError
 
 
 class PageElements(HTMLParser):
@@ -401,11 +402,112 @@ class BookingFlowTests(unittest.TestCase):
 
     def test_llm_voice_mode_uses_media_recorder_path_without_web_speech(self):
         source = Path("frontend/static/js/user_portal.js").read_text(encoding="utf-8")
-        llm_branch = source.index("if (voiceMode() === 'llm')")
+        llm_branch = source.index("=== 'llm'")
         recognition_lookup = source.index("const Recognition = window.SpeechRecognition")
         self.assertLess(llm_branch, recognition_lookup)
         self.assertIn("new MediaRecorder(stream)", source)
-        self.assertIn("/user/api/voice-assist", source)
+        self.assertIn("/api/voice-agent/turn", source)
+
+    def test_voice_agent_turns_submit_to_countdown_and_provider_queue(self):
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "agent-csrf"
+        headers = {"X-CSRF-Token": "agent-csrf", "Content-Type": "application/json"}
+        started = self.client.post("/api/voice-agent/turn", json={"language": "en", "start": True}, headers=headers)
+        self.assertEqual(started.status_code, 200)
+        self.assertEqual(started.get_json()["next_question"], "What symptoms are you having?")
+        for answer in ("fever and cough", "Asha Mondal", "+919876543210", "Pandaveswar", "normal, no preference"):
+            result = self.client.post("/api/voice-agent/turn", json={"language": "en", "transcript": answer}, headers=headers)
+            self.assertEqual(result.status_code, 200)
+        self.assertTrue(result.get_json()["ready_to_submit"])
+        fields = result.get_json()["fields"]
+        with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
+            submitted = self.client.post("/api/voice-agent/submit", json=fields, headers=headers)
+        self.assertEqual(submitted.status_code, 201)
+        booking_id = submitted.get_json()["booking_id"]
+        self.assertTrue(submitted.get_json()["redirect_url"].startswith(f"/requests/{booking_id}"))
+        self._provider_client(self.provider_ids[0])
+        dashboard = self.client.get("/provider/dashboard")
+        self.assertIn(f"Booking #{booking_id}".encode(), dashboard.data)
+
+    def test_voice_agent_audio_turn_falls_back_without_gnani_credentials(self):
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "agent-audio-csrf"
+        headers = {"X-CSRF-Token": "agent-audio-csrf"}
+        self.client.post("/api/voice-agent/turn", json={"language": "bn", "start": True}, headers=headers)
+        response = self.client.post(
+            "/api/voice-agent/turn", headers=headers,
+            data={"language": "bn", "audio": (io.BytesIO(b"audio-bytes"), "voice.webm", "audio/webm")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Gnani STT is not configured", response.get_json()["audio_notice"])
+        self.assertEqual(response.get_json()["next_question"], "আপনার কী সমস্যা হচ্ছে?")
+
+    def test_voice_agent_speak_returns_browser_fallback_without_credentials(self):
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "agent-speak-csrf"
+        response = self.client.post("/api/voice-agent/speak", json={"language": "hi", "text": "आपको क्या परेशानी हो रही है?"}, headers={"X-CSRF-Token": "agent-speak-csrf"})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["fallback"], "browser_tts")
+        self.assertEqual(response.get_json()["reason"], "missing_credentials")
+
+    def test_voice_agent_speak_returns_mp3_no_store_and_language_voice(self):
+        self.app.config["ELEVENLABS_API_KEY"] = "private-test-key"
+        self.app.config["ELEVENLABS_VOICE_ID"] = "generic-test-voice"
+        self.app.config["ELEVENLABS_VOICE_ID_BN"] = "bengali-test-voice"
+        audio_path = Path(self.app.instance_path) / "voice-agent.mp3"
+        audio_path.parent.mkdir(parents=True, exist_ok=True)
+        audio_path.write_bytes(b"ID3mock-mp3")
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "agent-audio-csrf"
+        with patch("backend.routes.user_portal.get_or_create_readout", return_value=(audio_path, True)) as synth:
+            response = self.client.post("/api/voice-agent/speak", json={"language": "bn", "text": "প্রশ্ন"}, headers={"X-CSRF-Token": "agent-audio-csrf"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "audio/mpeg")
+        self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+        self.assertEqual(response.data, b"ID3mock-mp3")
+        self.assertEqual(synth.call_args.kwargs["voice_id"], "bengali-test-voice")
+
+    def test_voice_agent_speak_returns_reason_and_logs_only_status_and_request_id(self):
+        self.app.config["ELEVENLABS_API_KEY"] = "do-not-log-test-key"
+        self.app.config["ELEVENLABS_VOICE_ID"] = "test-voice"
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "agent-error-csrf"
+        failure = VoiceAudioError("invalid_api_key", "Audio provider rejected request", status_code=401, request_id="req-voice-41")
+        with self.assertLogs(self.app.logger, level="WARNING") as captured:
+            with patch("backend.routes.user_portal.get_or_create_readout", side_effect=failure):
+                response = self.client.post("/api/voice-agent/speak", json={"language": "en", "text": "Test question"}, headers={"X-CSRF-Token": "agent-error-csrf"})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["fallback"], "browser_tts")
+        self.assertEqual(response.get_json()["reason"], "invalid_api_key")
+        joined = " ".join(captured.output)
+        self.assertIn("401", joined)
+        self.assertIn("req-voice-41", joined)
+        self.assertNotIn("do-not-log-test-key", joined)
+
+    def test_voice_agent_button_binding_and_all_api_aliases_return_json_without_keys(self):
+        page = self.client.get("/")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'id="start-voice-intake"', page.data)
+        script = Path("frontend/static/js/user_portal.js").read_text(encoding="utf-8")
+        self.assertIn("getElementById('start-voice-intake')", script)
+        self.assertIn("startAgentButton?.addEventListener('click', startIntake)", script)
+        self.assertIn("await player.play()", script)
+        self.assertIn("URL.revokeObjectURL(replyAudioUrl)", script)
+        self.assertGreaterEqual(script.count("await speakQuestion(lastQuestion)"), 2)
+        self.assertIn("voice-playback-badge", (Path("frontend/templates/user/portal.html").read_text(encoding="utf-8")))
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "agent-api-csrf"
+        headers = {"X-CSRF-Token": "agent-api-csrf"}
+        started = self.client.post("/api/voice-agent/turn", json={"language": "en", "start": True}, headers=headers)
+        self.assertEqual(started.status_code, 200)
+        self.assertTrue(started.is_json)
+        spoken = self.client.post("/api/voice-agent/speak", json={"language": "en", "text": "What symptoms are you having?"}, headers=headers)
+        self.assertEqual(spoken.status_code, 503)
+        self.assertTrue(spoken.is_json)
+        rejected = self.client.post("/api/voice-agent/submit", json={}, headers=headers)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertTrue(rejected.is_json)
 
     def test_voice_tts_timeout_falls_back_after_booking_commit_and_logs_status(self):
         self.app.config["ELEVENLABS_API_KEY"] = "test-key"
@@ -1100,6 +1202,9 @@ class BookingFlowTests(unittest.TestCase):
             "/user/api/call-request",
             "/user/api/voice-assist",
             "/user/api/voice-stt",
+            "/api/voice-agent/turn",
+            "/api/voice-agent/speak",
+            "/api/voice-agent/submit",
         ):
             adapter.match(path, method="POST")
 

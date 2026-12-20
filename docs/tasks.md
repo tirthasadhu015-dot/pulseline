@@ -70,3 +70,24 @@
 - [x] Try primary OpenAI-compatible LLM, configured fallback, and optional Gemini endpoint without surfacing a dead extraction error.
 - [x] Persist completed intake through the shared booking writer, save urgency, show the request in Provider Portal, and attempt optional post-commit TTS safely.
 - [x] Test partial and complete turns, endpoint fallback retry, Provider visibility, and LLM-mode Web Speech bypass; record manual checks in `docs/updates.md`.
+
+## Conversational AI Intake UI and API
+
+- [x] Add SQLite-backed session turns for symptoms, patient name, phone, city, urgency, and optional facility preference.
+- [x] Support transcript/audio turns with Gnani STT first and a typed-answer fallback.
+- [x] Add cached ElevenLabs question playback with language-specific voice mapping and browser speech fallback.
+- [x] Add editable field preview and submit to the shared booking queue and ten-minute tracker.
+- [x] Verify turn progression, submit persistence, provider visibility, audio fallback, and API route registration.
+
+## Start AI Voice Intake click regression
+
+- [x] Align the rendered button ID and click listener, retaining a compatibility lookup.
+- [x] Handle non-JSON responses and network errors with a concise manual-input fallback.
+- [x] Verify all three API routes return JSON without ElevenLabs or Gemini credentials and completed requests still enter the tracker/provider queue.
+
+## Guided voice playback
+
+- [x] Return ElevenLabs MP3 bytes with exact MIME and no-store response headers; support language voice IDs and model default.
+- [x] Return structured browser TTS fallback reasons and log only upstream status/request ID.
+- [x] Speak the first intake question and replay through Blob playback with awaited play, object URL cleanup, and visible provider badges.
+- [x] Verify no-key fallback, MP3 response, playback route handling, and secret-free failure logs.

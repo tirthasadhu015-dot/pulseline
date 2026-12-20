@@ -32,6 +32,8 @@
       </div>
       <form id="health-request-form" action="/api/health-requests" method="post" class="health-request-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <section id="voice-intake-review" class="voice-intake-review" aria-label="Editable patient details">
+        <h3>Patient details to review</h3>
         <label>{{ health_text.name }}
           <input name="patient_name" autocomplete="name" maxlength="120" required>
         </label>
@@ -139,11 +141,19 @@
             <option value="private" {% if preferred_tier == 'private' %}selected{% endif %}>{{ text.private }}</option>
           </select>
         </label>
+        </section>
 
         <fieldset class="voice-tools">
           <legend>{{ text.voice_title }}</legend>
+          <p class="muted">Answer each short question. You can edit the details above before sending.</p>
           <label class="inline-choice"><input type="radio" name="voice-mode" value="browser" checked> {{ text.browser_voice }}</label>
           <label class="inline-choice"><input type="radio" name="voice-mode" value="llm"> {{ text.llm_voice }}</label>
+          <button type="button" id="start-voice-intake" class="primary">Start AI Voice Intake</button>
+          <span id="voice-playback-badge" class="voice-playback-badge" data-provider="idle">Voice: ready</span>
+          <div id="voice-question" class="voice-question" aria-live="polite">Start the intake to hear the first question.</div>
+          <button type="button" id="replay-voice-question">Replay Question</button>
+          <audio id="voice-question-audio" controls hidden></audio>
+          <ol id="voice-conversation" class="voice-conversation" aria-live="polite"></ol>
           <button type="button" id="start-voice">{{ text.start_voice }}</button>
           <label>{{ text.transcript }}
             <textarea id="voice-transcript" rows="2" maxlength="4000"></textarea>
@@ -151,7 +161,9 @@
           <label for="voice-audio">Optional audio upload for Gnani STT</label>
           <input id="voice-audio" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm">
           <button type="button" id="process-transcript">{{ text.process_transcript }}</button>
+          <button type="button" id="send-doctor-approval" class="primary" hidden>Send for Doctor Approval</button>
           <p id="voice-status" class="muted" aria-live="polite"></p>
+          <p class="muted">If this HTTP LAN address blocks microphone access, use 127.0.0.1 on this computer or open the secure HTTPS site. Typing remains available.</p>
         </fieldset>
         <button type="submit" class="primary">{{ text.callback_button }}</button>
         <p id="request-status" role="status" aria-live="polite"></p>

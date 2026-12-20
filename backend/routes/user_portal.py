@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from datetime import datetime, timezone
 
-from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, session, url_for
 
 from ..db.connection import get_db
 from ..security import csrf_token, validate_csrf
@@ -552,6 +552,18 @@ def _is_emergency(transcript: str, language: str) -> bool:
 
 
 def _extract_basic_voice_fields(transcript: str, fields: dict) -> None:
+    if not fields.get("patient_name"):
+        name = re.search(r"(?:my name is|name is|patient name is|mera naam|amar naam)\s+([^,.;]+)", transcript, re.IGNORECASE)
+        if name:
+            fields["patient_name"] = name.group(1).strip()[:120]
+    if not fields.get("location"):
+        location = re.search(r"(?:i live in|i am from|from|location is|city is|area is|amar bari|ami)\s+([^,.;]+?)(?:\s+(?:and|but|phone|number)\b|$)", transcript, re.IGNORECASE)
+        if location:
+            fields["location"] = location.group(1).strip()[:500]
+    if not fields.get("symptoms"):
+        symptom = re.search(r"(?:i have|symptoms? (?:are|is)|experiencing)\s+([^.;]+)", transcript, re.IGNORECASE)
+        if symptom:
+            fields["symptoms"] = symptom.group(1).strip()[:4000]
     if not fields["contact_number"]:
         phone = re.search(r"(?:\+?\d[\d\s()-]{7,}\d)", transcript)
         if phone:
@@ -611,6 +623,264 @@ def _ask_voice_intake_model(transcript: str, language: str, known: dict) -> dict
         except (HTTPError, URLError, TimeoutError, OSError, ValueError, TypeError, IndexError, KeyError, json.JSONDecodeError):
             continue
     return None
+
+
+@user_bp.post("/api/voice-agent/turn")
+def voice_agent_turn():
+    validate_csrf(request.headers.get("X-CSRF-Token") or request.form.get("csrf_token"))
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    if payload is None:
+        payload = {}
+    language = str(payload.get("language", "en")).lower()
+    if language not in SUPPORTED_LANGUAGES:
+        return jsonify(error="language must be bn, hi, or en"), 400
+    session_id = session.get("voice_agent_session_id")
+    db = get_db()
+    row = db.execute("SELECT * FROM voice_agent_sessions WHERE session_id = ?", (session_id,)).fetchone() if session_id else None
+    if payload.get("start") or row is None or row["language"] != language:
+        session_id = str(uuid4())
+        fields = {"symptoms": "", "patient_name": "", "patient_phone": "", "city": "", "emergency_details": "", "preferred_tier": ""}
+        question = _voice_agent_question("symptoms", language)
+        conversation = [{"role": "assistant", "text": question}]
+        db.execute("DELETE FROM voice_agent_sessions WHERE session_id = ?", (session.get("voice_agent_session_id"),))
+        db.execute("INSERT INTO voice_agent_sessions (session_id, language, fields_json, awaiting_field, conversation_json) VALUES (?, ?, ?, ?, ?)",
+                   (session_id, language, json.dumps(fields, ensure_ascii=False), "symptoms", json.dumps(conversation, ensure_ascii=False)))
+        db.commit()
+        session["voice_agent_session_id"] = session_id
+        return jsonify(session_id=session_id, language=language, fields=fields, conversation=conversation,
+                       next_question=question, ready_to_submit=False)
+
+    fields = json.loads(row["fields_json"] or "{}")
+    conversation = json.loads(row["conversation_json"] or "[]")
+    transcript = str(payload.get("transcript", "") or "").strip()
+    audio_notice = None
+    audio = request.files.get("audio") if request.files else None
+    if audio and audio.filename:
+        try:
+            transcript = _transcribe_voice_audio(audio.read(1024 * 1024 + 1), audio.filename, audio.mimetype, language)
+        except ValueError as error:
+            audio_notice = str(error)
+            transcript = ""
+        except Exception:
+            audio_notice = "Audio transcription is unavailable. You can type your answer instead."
+            transcript = ""
+    if len(transcript) > 4000:
+        return jsonify(error="transcript is too long"), 400
+
+    awaiting = row["awaiting_field"] or "symptoms"
+    if transcript:
+        conversation.append({"role": "user", "text": transcript})
+        known = {
+            "symptoms": fields["symptoms"], "patient_name": fields["patient_name"],
+            "contact_number": fields["patient_phone"], "location": fields["city"],
+            "urgency_level": fields["emergency_details"], "hospital_preference": fields["preferred_tier"],
+        }
+        extracted = _ask_voice_intake_model(transcript, language, known) or {}
+        _merge_voice_agent_extraction(fields, extracted)
+        _extract_basic_voice_fields(transcript, known)
+        for source, target in (("symptoms", "symptoms"), ("patient_name", "patient_name"),
+                               ("contact_number", "patient_phone"), ("location", "city"),
+                               ("urgency_level", "emergency_details"),
+                               ("hospital_preference", "preferred_tier")):
+            if not fields[target] and known[source]:
+                fields[target] = known[source]
+        _merge_rule_extraction(fields, transcript, awaiting)
+
+    missing = [key for key in ("symptoms", "patient_name", "patient_phone", "city", "emergency_details") if not fields[key]]
+    ready = not missing
+    question = _voice_agent_summary(fields, language) if ready else _voice_agent_question(missing[0], language)
+    if question and (not conversation or conversation[-1].get("text") != question):
+        conversation.append({"role": "assistant", "text": question})
+    next_field = None if ready else missing[0]
+    db.execute("UPDATE voice_agent_sessions SET fields_json = ?, awaiting_field = ?, conversation_json = ?, updated_at = CURRENT_TIMESTAMP WHERE session_id = ?",
+               (json.dumps(fields, ensure_ascii=False), next_field, json.dumps(conversation[-30:], ensure_ascii=False), session_id))
+    db.commit()
+    return jsonify(session_id=session_id, language=language, fields=fields, conversation=conversation[-30:],
+                   next_question=question, ready_to_submit=ready, audio_notice=audio_notice)
+
+
+def _voice_agent_question(field: str, language: str) -> str:
+    prompts = {
+        "symptoms": {"bn": "আপনার কী সমস্যা হচ্ছে?", "hi": "आपको क्या परेशानी हो रही है?", "en": "What symptoms are you having?"},
+        "patient_name": {"bn": "রোগীর নাম কী?", "hi": "मरीज़ का नाम क्या है?", "en": "What is the patient's name?"},
+        "patient_phone": {"bn": "কোন ফোন নম্বরে যোগাযোগ করব?", "hi": "किस फोन नंबर पर संपर्क करें?", "en": "What phone number can we contact?"},
+        "city": {"bn": "আপনার গ্রাম বা এলাকার নাম কী?", "hi": "आपके गाँव या इलाके का नाम क्या है?", "en": "What village or area are you in?"},
+        "emergency_details": {"bn": "এটি কতটা জরুরি? সরকারি, সাশ্রয়ী, বেসরকারি, নাকি কোনো পছন্দ নেই?", "hi": "यह कितना ज़रूरी है? सरकारी, किफ़ायती, निजी, या कोई पसंद नहीं?", "en": "How urgent is it? Government, affordable, private, or no preference?"},
+    }
+    return prompts[field][language]
+
+
+def _voice_agent_summary(fields: dict, language: str) -> str:
+    return {
+        "bn": "তথ্যগুলো ঠিক আছে কি? সম্পাদনা করে ডাক্তার পর্যালোচনার জন্য পাঠান।",
+        "hi": "क्या विवरण सही हैं? संपादित करके डॉक्टर की समीक्षा के लिए भेजें।",
+        "en": "Please review or edit these details, then send them for doctor approval.",
+    }[language]
+
+
+def _merge_voice_agent_extraction(fields: dict, extracted: dict) -> None:
+    aliases = {
+        "symptoms": "symptoms", "patient_name": "patient_name", "contact_number": "patient_phone",
+        "patient_phone": "patient_phone", "phone": "patient_phone", "location": "city",
+        "city": "city", "district": "city", "location_text": "city", "urgency_level": "emergency_details",
+        "emergency_details": "emergency_details", "hospital_preference": "preferred_tier",
+        "preferred_tier": "preferred_tier",
+    }
+    for source, target in aliases.items():
+        value = extracted.get(source)
+        if isinstance(value, str) and value.strip():
+            fields[target] = value.strip()[:500 if target != "symptoms" else 4000]
+    pref = fields["preferred_tier"].lower()
+    if pref:
+        if any(token in pref for token in ("government", "govt", "সরকারি", "सरकारी")):
+            fields["preferred_tier"] = "government"
+        elif any(token in pref for token in ("affordable", "low cost", "সাশ্রয়ী", "किफ़ायती")):
+            fields["preferred_tier"] = "affordable"
+        elif any(token in pref for token in ("private", "বেসরকারি", "निजी")):
+            fields["preferred_tier"] = "private"
+        elif any(token in pref for token in ("none", "any", "no preference", "কোনো পছন্দ নেই", "कोई पसंद नहीं")):
+            fields["preferred_tier"] = ""
+
+
+def _merge_rule_extraction(fields: dict, transcript: str, awaiting: str) -> None:
+    known = {
+        "symptoms": fields["symptoms"], "patient_name": fields["patient_name"],
+        "contact_number": fields["patient_phone"], "location": fields["city"],
+        "urgency_level": fields["emergency_details"], "hospital_preference": fields["preferred_tier"],
+    }
+    _extract_basic_voice_fields(transcript, known)
+    for source, target in (("symptoms", "symptoms"), ("patient_name", "patient_name"),
+                           ("contact_number", "patient_phone"), ("location", "city"),
+                           ("urgency_level", "emergency_details"), ("hospital_preference", "preferred_tier")):
+        if known[source] and not fields[target]:
+            fields[target] = known[source]
+    phone = re.search(r"(?:\+?\d[\d\s()-]{7,}\d)", transcript)
+    if phone and not fields["patient_phone"]:
+        fields["patient_phone"] = phone.group(0).strip()
+    lower = transcript.lower()
+    if not fields["preferred_tier"]:
+        for tier, tokens in (("government", ("government", "govt", "সরকারি", "सरकारी")),
+                             ("affordable", ("affordable", "low cost", "সাশ্রয়ী", "किफ़ायती")),
+                             ("private", ("private", "বেসরকারি", "निजी"))):
+            if any(token in lower for token in tokens):
+                fields["preferred_tier"] = tier
+                break
+    if not fields["emergency_details"] and (
+        _is_emergency(transcript, "en") or _is_emergency(transcript, "bn") or _is_emergency(transcript, "hi")
+    ):
+        fields["emergency_details"] = "emergency"
+    if not fields[awaiting] and transcript:
+        if awaiting == "patient_phone" and phone:
+            fields[awaiting] = phone.group(0).strip()
+        elif awaiting not in {"patient_phone", "emergency_details"}:
+            fields[awaiting] = transcript[:4000 if awaiting == "symptoms" else 500]
+        elif awaiting == "emergency_details":
+            fields[awaiting] = transcript[:500]
+
+
+@user_bp.post("/api/voice-agent/submit")
+def voice_agent_submit():
+    validate_csrf(request.headers.get("X-CSRF-Token") or request.form.get("csrf_token"))
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    session_id = session.get("voice_agent_session_id")
+    row = get_db().execute("SELECT * FROM voice_agent_sessions WHERE session_id = ?", (session_id,)).fetchone() if session_id else None
+    if row is None:
+        return jsonify(error="Start a new voice intake before submitting."), 409
+    fields = json.loads(row["fields_json"] or "{}")
+    for key in ("symptoms", "patient_name", "patient_phone", "city", "emergency_details", "preferred_tier"):
+        value = payload.get(key) if payload else None
+        if isinstance(value, str):
+            fields[key] = value.strip()[:4000 if key == "symptoms" else 500]
+    missing = [key for key in ("symptoms", "patient_name", "patient_phone", "city", "emergency_details") if not fields[key]]
+    if missing:
+        return jsonify(error="Complete the requested details before sending.", missing_fields=missing), 400
+    if sum(char.isdigit() for char in fields["patient_phone"]) < 7:
+        return jsonify(error="Enter a valid patient phone number."), 400
+    preferred = fields["preferred_tier"].lower().strip()
+    if preferred in {"no preference", "none", "any", "no preference please", "কোনো পছন্দ নেই", "कोई पसंद नहीं"}:
+        preferred = ""
+    if preferred not in {"", "affordable", "government", "private"}:
+        return jsonify(error="Choose affordable, government, private, or no preference."), 400
+    language = row["language"]
+    try:
+        result = create_health_request(get_db(), {
+            "patient_name": fields["patient_name"], "patient_phone": fields["patient_phone"],
+            "symptoms": fields["symptoms"], "city": fields["city"], "language": language,
+            "preferred_tier": preferred or None, "urgency_level": fields["emergency_details"],
+        })
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    get_db().execute("DELETE FROM voice_agent_sessions WHERE session_id = ?", (session_id,))
+    get_db().commit()
+    session.pop("voice_agent_session_id", None)
+    destination = url_for("health_request_page", request_id=result["booking_id"])
+    if request.is_json:
+        return jsonify(booking_id=result["booking_id"], redirect_url=destination, status="pending_claim"), 201
+    return redirect(destination, code=303)
+
+
+@user_bp.post("/api/voice-agent/speak")
+def voice_agent_speak():
+    validate_csrf(request.headers.get("X-CSRF-Token") or request.form.get("csrf_token"))
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(ok=False, fallback="browser_tts", reason="invalid_request"), 400
+    language = str(payload.get("language", "en")).lower()
+    text = payload.get("text", "")
+    if language not in SUPPORTED_LANGUAGES or not isinstance(text, str) or not text.strip() or len(text) > 500:
+        return jsonify(ok=False, fallback="browser_tts", reason="invalid_request"), 400
+    voice_id = current_app.config.get(f"ELEVENLABS_VOICE_ID_{language.upper()}", "") or current_app.config.get("ELEVENLABS_VOICE_ID", "")
+    api_key = current_app.config.get("ELEVENLABS_API_KEY", "")
+    if not api_key or not voice_id:
+        return jsonify(ok=False, fallback="browser_tts", reason="missing_credentials", text=text, language=language), 503
+    try:
+        audio_path, _created = get_or_create_readout(
+            text.strip(), language, api_key=api_key, voice_id=voice_id,
+            cache_dir=Path(current_app.instance_path) / "audio_cache",
+            model_id=current_app.config.get("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2"),
+            output_format=current_app.config.get("ELEVENLABS_OUTPUT_FORMAT", "mp3_44100_128"),
+            timeout_seconds=1.5, retries=0,
+        )
+        return Response(audio_path.read_bytes(), mimetype="audio/mpeg", headers={"Cache-Control": "no-store"})
+    except VoiceAudioError as error:
+        if error.status_code is not None:
+            current_app.logger.warning(
+                "ElevenLabs TTS HTTP failure status=%s request_id=%s",
+                error.status_code, error.request_id or "unavailable",
+            )
+        return jsonify(ok=False, fallback="browser_tts", reason=error.reason, text=text, language=language), 503
+    except Exception:
+        return jsonify(ok=False, fallback="browser_tts", reason="audio_unavailable", text=text, language=language), 503
+
+
+def _transcribe_voice_audio(audio_bytes: bytes, filename: str, mime: str | None, language: str) -> str:
+    api_key = current_app.config.get("GNANI_API_KEY", "") or current_app.config.get("GNANI_STT_API_KEY", "")
+    if not api_key:
+        raise ValueError("Gnani STT is not configured. Type your answer instead.")
+    if not audio_bytes or len(audio_bytes) > 1024 * 1024:
+        raise ValueError("Audio must be between 1 byte and 1 MB. Type your answer instead.")
+    endpoint = current_app.config.get("GNANI_STT_URL", "https://api.vachana.ai/stt/v3")
+    parsed = urlparse(endpoint)
+    if parsed.scheme != "https" or parsed.hostname != "api.vachana.ai":
+        raise ValueError("Gnani STT endpoint is unavailable. Type your answer instead.")
+    boundary = "pulseline-" + uuid4().hex
+    language_code = {"bn": "bn-IN", "hi": "hi-IN", "en": "en-IN"}[language]
+    safe_name = Path(filename).name[:120] or "voice-audio.webm"
+    safe_mime = mime if mime and mime.startswith("audio/") else "application/octet-stream"
+    parts = []
+    for name, value in (("language_code", language_code), ("preferred_language", language_code), ("format", "transcribe")):
+        parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode())
+    parts.extend((f"--{boundary}\r\nContent-Disposition: form-data; name=\"audio_file\"; filename=\"{safe_name}\"\r\nContent-Type: {safe_mime}\r\n\r\n".encode(), audio_bytes, f"\r\n--{boundary}--\r\n".encode()))
+    outbound = Request(endpoint, data=b"".join(parts), headers={"Content-Type": f"multipart/form-data; boundary={boundary}", "X-API-Key-ID": api_key, "Accept": "application/json"}, method="POST")
+    try:
+        with urlopen(outbound, timeout=12) as response:
+            result = json.loads(response.read(1024 * 1024).decode("utf-8"))
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError) as error:
+        raise ValueError("Gnani STT is unavailable. Type your answer instead.") from error
+    transcript = result.get("transcript", result.get("text", "")) if isinstance(result, dict) else ""
+    if not isinstance(transcript, str) or not transcript.strip():
+        raise ValueError("No transcript was returned. Type your answer instead.")
+    return transcript.strip()[:4000]
 
 
 @user_bp.post("/api/voice-stt")

@@ -119,6 +119,16 @@ CREATE TABLE IF NOT EXISTS booking_candidates (
     UNIQUE (booking_id, position)
 );
 
+CREATE TABLE IF NOT EXISTS voice_agent_sessions (
+    session_id TEXT PRIMARY KEY,
+    language TEXT NOT NULL CHECK (language IN ('bn', 'hi', 'en')),
+    fields_json TEXT NOT NULL DEFAULT '{}',
+    awaiting_field TEXT,
+    conversation_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS voice_handoff_events (
     event_id TEXT PRIMARY KEY,
     call_sid TEXT NOT NULL,

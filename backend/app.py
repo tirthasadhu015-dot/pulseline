@@ -16,6 +16,9 @@ from .routes.user_portal import (
     create_health_request_route,
     health_request_page,
     health_request_status,
+    voice_agent_speak,
+    voice_agent_submit,
+    voice_agent_turn,
     portal as user_portal_page,
     user_bp,
 )
@@ -48,6 +51,9 @@ def create_app(config_object=Config):
     app.add_url_rule("/api/health-requests", endpoint="health_request_create", view_func=create_health_request_route, methods=["POST"])
     app.add_url_rule("/requests/<int:request_id>", endpoint="health_request_page", view_func=health_request_page, methods=["GET"])
     app.add_url_rule("/api/requests/<int:request_id>/status", endpoint="health_request_status", view_func=health_request_status, methods=["GET"])
+    app.add_url_rule("/api/voice-agent/turn", endpoint="voice_agent_turn_api", view_func=voice_agent_turn, methods=["POST"])
+    app.add_url_rule("/api/voice-agent/speak", endpoint="voice_agent_speak_api", view_func=voice_agent_speak, methods=["POST"])
+    app.add_url_rule("/api/voice-agent/submit", endpoint="voice_agent_submit_api", view_func=voice_agent_submit, methods=["POST"])
 
     @app.get("/")
     def home():
