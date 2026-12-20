@@ -23,3 +23,35 @@
 - [x] Keep queue refresh rendering both sections and preserve provider authorization and active-facility scoping.
 - [x] Cover voice booking persistence, provider queue visibility, claim status updates, and configured seed database selection with automated tests.
 - [x] Record the root cause, changed files, and verification steps in `docs/updates.md`.
+
+## Booking status audio readout
+
+- [x] Add an optional ElevenLabs TTS endpoint with request ownership and approved-provider checks.
+- [x] Cache generated MP3 audio under `instance/audio_cache/` by normalized text, language, and voice ID.
+- [x] Add a localized Listen control and browser-speech fallback for missing credentials or synthesis failures.
+- [x] Add the optional multilingual IVR prompt generator for `frontend/static/audio/ivr/<lang>/`.
+- [x] Document ElevenLabs environment keys and the generation command; verify cached serving, missing-key fallback, and unauthorized access.
+- [x] Keep Gnani AI intake/STT connected to the existing booking service and add post-commit ElevenLabs confirmation synthesis with bounded timeout/retry and text fallback.
+- [x] Add non-secret voice provider, TTS result, and cache-hit call diagnostics with a startup migration for existing SQLite files.
+
+## Voice disconnect handoff
+
+- [x] Add an authenticated ElevenLabs call-status endpoint with event ID idempotency and SQLite event tracking.
+- [x] Route incomplete/disconnected calls with the verified patient phone into the existing unclaimed booking queue.
+- [x] Surface incoming handoff bookings in Provider and Admin portals and test duplicate, invalid-auth, and claim/status behavior.
+- [x] Document the hybrid call-status flow and webhook secret.
+
+## ElevenLabs environment and failure handling audit
+
+- [x] Load the repository `.env` from an absolute project-root path in Flask and the IVR generator.
+- [x] Keep API key, voice ID, and model ID placeholders in `.env.example`; ignore `.env` and generated audio caches.
+- [x] Handle missing credentials, invalid credentials, rate limits, timeouts, and unreachable-provider responses with safe fallback messages.
+- [x] Verify dotenv path, cache reuse, MP3 response, and fallback behavior; document the live generation command.
+
+## Gnani AI webhook intake hardening
+
+- [x] Audit Gnani secret references and add the explicit development/demo bypass setting.
+- [x] Require Bearer, webhook token, or HMAC-SHA256 authentication when a Gnani secret is configured; close unauthenticated intake by default.
+- [x] Normalize Gnani ID, phone, transcript, language, location, preference, and incomplete-call fields through the shared SQLite booking writer.
+- [x] Preserve post-commit ElevenLabs synthesis and verify fallback behavior is independent of booking persistence.
+- [x] Test valid, duplicate, invalid-auth, HMAC, and Provider Portal visibility flows; record verification in `docs/updates.md`.

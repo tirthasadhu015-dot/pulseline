@@ -75,6 +75,8 @@ db.sqlite3-journal
 
 # Flask stuff:
 instance/
+instance/audio_cache/
+frontend/static/audio/ivr/
 .webassets-cache
 
 # Scrapy stuff:

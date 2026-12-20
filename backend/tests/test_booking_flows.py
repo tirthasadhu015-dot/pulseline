@@ -1,5 +1,7 @@
 import unittest
 import re
+import hashlib
+import hmac
 from html.parser import HTMLParser
 from pathlib import Path
 import shutil
@@ -49,6 +51,8 @@ class TestConfig:
     ADMIN_PASSWORD = "test-admin-password"
     SESSION_COOKIE_SECURE = False
     GNANI_WEBHOOK_SECRET = ""
+    GNANI_WEBHOOK_DEV_BYPASS = True
+    ELEVENLABS_WEBHOOK_SECRET = "eleven-test-secret"
     LLM_FALLBACK_URL = ""
     LLM_FALLBACK_API_KEY = ""
     PILOT_HELPLINE = ""
@@ -60,6 +64,7 @@ class BookingFlowTests(unittest.TestCase):
         self.database_path = Path(__file__).with_name(f".test-{uuid4().hex}.sqlite3")
         config = type("Config", (TestConfig,), {"DATABASE_PATH": str(self.database_path)})
         self.app = create_app(config)
+        self.app.instance_path = str(Path(__file__).with_name(f".instance-{uuid4().hex}"))
         self.client = self.app.test_client()
         self.origin = (23.70, 87.29)
         with self.app.app_context():
@@ -87,6 +92,7 @@ class BookingFlowTests(unittest.TestCase):
 
     def tearDown(self):
         self.database_path.unlink(missing_ok=True)
+        shutil.rmtree(self.app.instance_path, ignore_errors=True)
 
     @staticmethod
     def _create_provider(db, facility_name, tier="affordable"):
@@ -267,6 +273,178 @@ class BookingFlowTests(unittest.TestCase):
             self.assertEqual(call["patient_mobile"], "+919876543210")
             self.assertEqual(call["from_number"], "+911234000999")
             self.assertEqual(booking["patient_phone"], "+919876543210")
+
+    def test_gnani_alias_payload_is_visible_to_provider_and_duplicate_is_idempotent(self):
+        payload = {
+            "call_sid": "gnani-alias-call", "caller_phone": "+919876543211",
+            "from_number": "+911234000999", "event_type": "intake_incomplete",
+            "lang": "bn", "transcript": "জ্বর এবং কাশি", "district": "Pandaveswar",
+            "hospital_preference": "affordable",
+        }
+        with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
+            first = self.client.post("/webhooks/gnani/call-status", json=payload)
+            replay = self.client.post("/webhooks/gnani/call-status", json=payload)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(replay.status_code, 200)
+        booking_id = first.get_json()["booking_id"]
+        self.assertEqual(replay.get_json()["booking_id"], booking_id)
+        with self.app.app_context():
+            from backend.db.connection import get_db
+            db = get_db()
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM bookings WHERE call_id = ?", ("gnani-alias-call",)).fetchone()[0], 1)
+            stored = db.execute("SELECT patient_phone, language, symptoms, location_text, request_status FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+            self.assertEqual(tuple(stored), ("+919876543211", "bn", "জ্বর এবং কাশি", "Pandaveswar", "pending_claim"))
+        self._provider_client(self.provider_ids[0])
+        dashboard = self.client.get("/provider/dashboard")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn(f"Booking #{booking_id}".encode(), dashboard.data)
+
+    def test_gnani_webhook_rejects_missing_secret_and_invalid_signature(self):
+        self.app.config["GNANI_WEBHOOK_SECRET"] = "gnani-test-secret"
+        payload = {"call_id": "auth-rejected", "patient_phone": "+919876543210", "seat_confirmed": "yes", "language": "en"}
+        rejected = self.client.post("/webhooks/gnani-call", json=payload, headers={"Authorization": "Bearer wrong"})
+        self.assertEqual(rejected.status_code, 401)
+        bad_signature = self.client.post("/webhooks/gnani-call", json=payload, headers={"X-Gnani-Signature": "sha256=" + ("0" * 64)})
+        self.assertEqual(bad_signature.status_code, 401)
+        self.app.config["GNANI_WEBHOOK_SECRET"] = ""
+        self.app.config["GNANI_WEBHOOK_DEV_BYPASS"] = False
+        not_configured = self.client.post("/webhooks/gnani-call", json=payload)
+        self.assertEqual(not_configured.status_code, 503)
+
+    def test_gnani_hmac_signature_is_accepted(self):
+        secret = "gnani-hmac-test"
+        self.app.config["GNANI_WEBHOOK_SECRET"] = secret
+        payload = {"call_id": "hmac-call", "patient_phone": "+919876543210", "seat_confirmed": "yes", "language": "en", "symptoms": "fever", "location_text": "Pandaveswar"}
+        import json
+        raw = json.dumps(payload, separators=(",", ":")).encode()
+        signature = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+        with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
+            response = self.client.post("/webhooks/gnani-call", data=raw, content_type="application/json", headers={"X-Gnani-Signature": signature})
+        self.assertEqual(response.status_code, 200)
+
+    def test_voice_tts_timeout_falls_back_after_booking_commit_and_logs_status(self):
+        self.app.config["ELEVENLABS_API_KEY"] = "test-key"
+        self.app.config["ELEVENLABS_VOICE_ID"] = "test-voice"
+        with patch(
+            "backend.routes.webhooks.get_or_create_readout",
+            side_effect=TimeoutError("simulated slow TTS"),
+        ):
+            response = self._post_call("tts-timeout-booking")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertIsNotNone(payload["booking_id"])
+        self.assertIn("nearby care provider", payload["voice_reply"])
+        self.assertEqual(payload["tts_status"], "fallback")
+        self.assertEqual(payload["voice_provider"], "elevenlabs")
+        self.assertFalse(payload["audio_cache_hit"])
+        with self.app.app_context():
+            from backend.db.connection import get_db
+
+            db = get_db()
+            call = db.execute(
+                "SELECT voice_provider, tts_status, audio_cache_hit FROM calls WHERE call_id = ?",
+                ("tts-timeout-booking",),
+            ).fetchone()
+            booking = db.execute(
+                "SELECT status FROM bookings WHERE id = ?", (payload["booking_id"],)
+            ).fetchone()
+            self.assertEqual(tuple(call), ("elevenlabs", "fallback", 0))
+            self.assertEqual(booking["status"], "offered")
+
+    def test_voice_audio_retry_count_is_bounded(self):
+        from backend.services.voice_audio import VoiceAudioError, get_or_create_readout
+
+        with patch(
+            "backend.services.voice_audio.urlopen",
+            side_effect=TimeoutError("simulated timeout"),
+        ) as request_audio:
+            with self.assertRaises(VoiceAudioError) as failure:
+                get_or_create_readout(
+                    "Short confirmation",
+                    "en",
+                    api_key="test-key",
+                    voice_id="test-voice",
+                    cache_dir=Path(self.app.instance_path) / "audio_cache",
+                    timeout_seconds=0.1,
+                    retries=1,
+                )
+        self.assertEqual(request_audio.call_count, 2)
+        self.assertEqual(failure.exception.reason, "network_error")
+
+    def test_elevenlabs_handoff_webhook_auth_idempotency_and_provider_admin_queue(self):
+        payload = {
+            "event_id": "evt-disconnect-001",
+            "call_sid": "sid-disconnect-001",
+            "event_type": "call_disconnected",
+            "patient_phone": "+919876543210",
+            "patient_name": "Disconnect Example",
+            "language": "bn",
+            "symptoms": "Fever",
+            "location_text": "Pandaveswar",
+        }
+        invalid = self.client.post(
+            "/webhooks/elevenlabs/call-status",
+            json=payload,
+            headers={"X-Webhook-Token": "wrong-token"},
+        )
+        self.assertEqual(invalid.status_code, 401)
+        with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
+            first = self.client.post(
+                "/webhooks/elevenlabs/call-status",
+                json=payload,
+                headers={"X-Webhook-Token": "eleven-test-secret"},
+            )
+            duplicate = self.client.post(
+                "/webhooks/elevenlabs/call-status",
+                json=payload,
+                headers={"Authorization": "Bearer eleven-test-secret"},
+            )
+            conflicting = self.client.post(
+                "/webhooks/elevenlabs/call-status",
+                json={**payload, "call_sid": "different-call"},
+                headers={"X-Webhook-Token": "eleven-test-secret"},
+            )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.get_json()["status"], "under_review")
+        self.assertFalse(first.get_json()["duplicate"])
+        self.assertTrue(duplicate.get_json()["duplicate"])
+        self.assertEqual(conflicting.status_code, 409)
+        booking_id = first.get_json()["booking_id"]
+
+        headers = self._provider_client(self.provider_ids[0])
+        provider_page = self.client.get("/provider/dashboard")
+        self.assertIn(f"Booking #{booking_id}".encode(), provider_page.data)
+        self.assertIn(b"Disconnect Example", provider_page.data)
+        with self.client.session_transaction() as session:
+            session.clear()
+            session["account_type"] = "admin"
+            session["admin_username"] = "test-admin"
+            session["_csrf_token"] = "csrf-test-token"
+        admin_page = self.client.get("/admin/dashboard")
+        self.assertIn(b"Incoming and unclaimed requests", admin_page.data)
+        self.assertIn(b"Disconnect Example", admin_page.data)
+        self._provider_client(self.provider_ids[0])
+        claimed = self.client.post(
+            f"/provider/api/bookings/{booking_id}/claim", headers=headers
+        )
+        self.assertEqual(claimed.status_code, 200)
+        with self.app.app_context():
+            from backend.db.connection import get_db
+
+            db = get_db()
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM bookings WHERE id = ?", (booking_id,)).fetchone()[0],
+                1,
+            )
+            event = db.execute(
+                "SELECT event_type, booking_id, processing_status FROM voice_handoff_events WHERE event_id = ?",
+                ("evt-disconnect-001",),
+            ).fetchone()
+            self.assertEqual(tuple(event), ("call_disconnected", booking_id, "processed"))
+            self.assertEqual(
+                db.execute("SELECT status FROM bookings WHERE id = ?", (booking_id,)).fetchone()[0],
+                "claimed",
+            )
 
     def test_preference_and_default_fallback_build_expected_candidate_orders(self):
         preferred = self._post_call("preferred-call", "government")
@@ -549,6 +727,122 @@ class BookingFlowTests(unittest.TestCase):
         refreshed = self.client.get("/provider/api/queue-fragment")
         self.assertEqual(refreshed.status_code, 200)
         self.assertNotIn(b"Second Example", refreshed.data)
+
+    def test_booking_voice_readout_serves_cached_audio_and_missing_key_fallback(self):
+        landing = self.client.get("/")
+        with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
+            created = self.client.post(
+                "/api/health-requests",
+                data={
+                    "csrf_token": self._token_from(landing),
+                    "patient_name": "Audio Example",
+                    "patient_phone": "+919876543210",
+                    "symptoms": "Fever",
+                    "city": "Pandaveswar",
+                    "language": "en",
+                },
+            )
+        self.assertEqual(created.status_code, 303)
+        request_id = int(created.headers["Location"].rsplit("/", 1)[1])
+        endpoint = f"/user/api/voice/tts?booking_id={request_id}&lang=en"
+
+        with self.app.app_context():
+            from backend.db.connection import get_db
+
+            db = get_db()
+            db.execute("UPDATE bookings SET request_status = 'claimed' WHERE id = ?", (request_id,))
+            db.commit()
+            hospital_id = db.execute(
+                "SELECT active_hospital_id FROM bookings WHERE id = ?", (request_id,)
+            ).fetchone()[0]
+            db.execute("UPDATE hospitals SET address = 'Pandaveswar Main Road' WHERE id = ?", (hospital_id,))
+            db.commit()
+
+        self.app.config["ELEVENLABS_API_KEY"] = "test-key"
+        self.app.config["ELEVENLABS_VOICE_ID"] = "failure-test-voice"
+
+        class AudioResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self):
+                return b"fake-mp3-audio"
+
+        with patch("backend.services.voice_audio.urlopen", return_value=AudioResponse()) as synthesize:
+            first = self.client.get(endpoint)
+            second = self.client.get(endpoint)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.mimetype, "audio/mpeg")
+        self.assertEqual(first.data, b"fake-mp3-audio")
+        self.assertEqual(second.data, first.data)
+        self.assertEqual(synthesize.call_count, 1)
+        tts_request = synthesize.call_args.args[0]
+        tts_headers = {name.lower(): value for name, value in tts_request.header_items()}
+        self.assertEqual(tts_headers["xi-api-key"], "test-key")
+        self.assertIn("/v1/text-to-speech/failure-test-voice?output_format=mp3_44100_128", tts_request.full_url)
+        self.assertEqual(tts_headers["accept"], "audio/mpeg")
+
+        self.app.config["ELEVENLABS_API_KEY"] = ""
+        fallback = self.client.get(endpoint)
+        self.assertEqual(fallback.status_code, 200)
+        self.assertEqual(fallback.get_json()["fallback"], "browser_speech")
+        self.assertEqual(fallback.get_json()["fallback_reason"], "missing_credentials")
+        self.assertIn("Booking", fallback.get_json()["text"])
+
+        self.app.config["ELEVENLABS_API_KEY"] = "test-key"
+        self.app.config["ELEVENLABS_VOICE_ID"] = "test-voice"
+        from urllib.error import HTTPError, URLError
+
+        failures = (
+            (HTTPError("https://invalid.example", 401, "synthetic failure", {}, None), "invalid_api_key"),
+            (HTTPError("https://invalid.example", 429, "synthetic failure", {}, None), "rate_limited"),
+            (URLError("synthetic unreachable API"), "network_error"),
+        )
+        for failure, expected_reason in failures:
+            with patch("backend.services.voice_audio.urlopen", side_effect=failure):
+                failed_audio = self.client.get(endpoint)
+            self.assertEqual(failed_audio.status_code, 200)
+            self.assertEqual(failed_audio.get_json()["fallback_reason"], expected_reason)
+            self.assertTrue(failed_audio.get_json()["message"])
+
+    def test_elevenlabs_env_config_and_cache_ignore_rules(self):
+        from backend.config import Config, PROJECT_DIR
+
+        self.assertEqual(Path(Config.ENV_FILE), PROJECT_DIR / ".env")
+        self.assertTrue(Path(Config.ENV_FILE).is_absolute())
+        example = (PROJECT_DIR / ".env.example").read_text(encoding="utf-8")
+        for expected in (
+            "ELEVENLABS_API_KEY=",
+            "ELEVENLABS_VOICE_ID=",
+            "ELEVENLABS_MODEL_ID=eleven_multilingual_v2",
+        ):
+            self.assertIn(expected, example)
+        ignore_rules = (PROJECT_DIR / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn(".env", ignore_rules)
+        self.assertIn("instance/audio_cache/", ignore_rules)
+        self.assertIn("frontend/static/audio/ivr/", ignore_rules)
+
+    def test_booking_voice_readout_rejects_other_browser_session(self):
+        landing = self.client.get("/")
+        with patch("backend.services.gnani_webhook.geocode_address", return_value=self.origin):
+            created = self.client.post(
+                "/api/health-requests",
+                data={
+                    "csrf_token": self._token_from(landing),
+                    "patient_name": "Protected Audio Example",
+                    "patient_phone": "+919876543210",
+                    "symptoms": "Fever",
+                    "city": "Pandaveswar",
+                    "language": "en",
+                },
+            )
+        booking_id = int(created.headers["Location"].rsplit("/", 1)[1])
+        other_client = self.app.test_client()
+        response = other_client.get(f"/user/api/voice/tts?booking_id={booking_id}&lang=en")
+        self.assertEqual(response.status_code, 403)
 
     def test_existing_booking_schema_migrates_and_preserves_rows(self):
         import sqlite3

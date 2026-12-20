@@ -66,7 +66,22 @@ def dashboard():
         "bookings": db.execute("SELECT COUNT(*) FROM bookings").fetchone()[0],
         "claimed": db.execute("SELECT COUNT(*) FROM bookings WHERE status = 'claimed'").fetchone()[0],
     }
-    return render_template("admin/dashboard.html", providers=records, metrics=metrics)
+    incoming_bookings = db.execute(
+        """SELECT b.id, b.patient_name, b.patient_phone, b.channel, b.language,
+                  b.symptoms, b.location_text, b.request_status, b.created_at,
+                  h.name AS hospital_name,
+                  (SELECT e.event_type FROM voice_handoff_events e WHERE e.booking_id = b.id
+                   ORDER BY e.created_at DESC LIMIT 1) AS handoff_event
+           FROM bookings b LEFT JOIN hospitals h ON h.id = b.active_hospital_id
+           WHERE b.status = 'offered' AND COALESCE(b.request_status, 'pending_claim')
+                 IN ('pending_claim', 'passed')
+             AND COALESCE(b.request_status, '') != 'expired'
+           ORDER BY b.created_at DESC, b.id DESC LIMIT 25"""
+    ).fetchall()
+    return render_template(
+        "admin/dashboard.html", providers=records, metrics=metrics,
+        incoming_bookings=incoming_bookings,
+    )
 
 
 @admin_bp.get("/providers")

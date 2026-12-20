@@ -141,3 +141,46 @@ Fix and verification:
 - Incoming reads now include the active offered candidate at an unlinked active hospital (`h.provider_id IS NULL`), while linked hospitals remain provider-scoped. Waiting candidates for unlinked hospitals are not fanned out as claimable cards. Claiming an unlinked active offer binds that hospital to the approved claiming provider inside the existing immediate transaction; concurrent claims still serialize and the second provider cannot claim the now-owned offer.
 - Added a Flask client regression that logs in through `/login`, creates a request through `/api/health-requests` with a provider name that does not match a hospital, asserts the booking id and patient name appear on `/provider/dashboard`, then claims it and checks both booking status and hospital provider_id.
 - Manual runtime query after fix returned booking id=3 once. Verification: all 24 automated tests passed; `python backend/scripts/simulate_gnani_call.py` passed; `node --check frontend/static/js/provider_queue.js` passed; `git diff --check` passed (Git reported only existing LF/CRLF normalization notices).
+
+[2026-12-20] - Cached Multilingual Booking Readout
+
+- Added a Listen control to the ten-minute request tracker. It requests a localized booking/status/address readout from `GET /user/api/voice/tts?booking_id=<id>&lang=<bn|hi|en>`.
+- The endpoint checks the signed session's web-request ownership or an approved provider's relationship to an active/claimed candidate before disclosing booking details.
+- ElevenLabs MP3 output is cached in `instance/audio_cache/` using SHA-256 of NFC-normalized text, language, and voice ID. Repeated requests reuse the cached file. Missing credentials and synthesis failures return a browser-speech fallback payload with HTTP 200.
+- Added optional `.env` settings `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID`, and `ELEVENLABS_OUTPUT_FORMAT`. No API key is stored in source control. The ElevenLabs API is called only when a request needs uncached audio and credentials are configured.
+- Added `backend/scripts/generate_ivr_audio.py` for pre-generating static welcome, language-selection, booking-confirmation, and retry prompts in Bengali, Hindi, and English. Run `python backend/scripts/generate_ivr_audio.py`; use `--language en` or `--prompt welcome` to limit output. The generated assets are content-addressed by prompt text and synthesis configuration and written under `frontend/static/audio/ivr/<lang>/`.
+- Verification coverage checks MP3 response and cache reuse, missing-key fallback, and rejection from an unrelated browser session. Full test/syntax/diff verification is recorded after execution.
+- Verification: all 26 automated tests passed; `node --check frontend/static/js/booking_readout.js`, Python compilation, and CLI `--help` checks passed; `git diff --check` passed.
+
+[2026-12-20] - Gnani Intake with ElevenLabs Spoken Replies
+
+- Kept Gnani AI responsible for telephony and speech-to-text intake. `POST /webhooks/gnani-call` continues to pass the extracted payload into `process_gnani_call()` and the existing routing/candidate queue.
+- TTS runs only after `process_gnani_call()` commits. The webhook creates a short localized confirmation or no-booking reply, attempts cached ElevenLabs synthesis with a 1.5 second per-attempt timeout and one retry, and returns reply text if synthesis is unavailable or fails. The booking timestamp/expiry and Provider Portal queue do not depend on TTS success.
+- Added `calls.voice_provider`, `calls.tts_status`, and `calls.audio_cache_hit`; existing databases receive these columns through startup migration. Values contain no credentials. Duplicate webhook deliveries do not call TTS again.
+- Updated the architecture doc with the hybrid flow and call diagnostics. Verification: all 28 automated tests passed, including bounded retry and simulated TTS timeout cases confirming the webhook returns the persisted booking and logs fallback state. Python compilation and `git diff --check` passed (Git reported only LF/CRLF normalization notices).
+
+[2026-12-20] - Authenticated ElevenLabs Disconnect Handoff
+
+- Added `POST /webhooks/elevenlabs/call-status`, protected by the required `ELEVENLABS_WEBHOOK_SECRET` as Bearer token or `X-Webhook-Token`.
+- Added `voice_handoff_events` with a unique event ID, call SID, booking link, process state, and callback summary. Replays return the prior booking; an interrupted `received` event can retry through the booking service, whose unique call ID prevents duplicate booking creation. Reusing an event ID for another call is rejected with 409.
+- Disconnect and incomplete-intake events with a real patient phone enter `process_gnani_call()` as an unclaimed `pending_claim` booking with a ten-minute expiry. The existing Provider queue can claim/pass it; the Admin dashboard now shows incoming unclaimed requests and the event type.
+- Updated `.env.example`, README, architecture, and tasks with the webhook secret and endpoint contract.
+- Verification: all 29 automated tests passed. Coverage checks invalid auth, duplicate and conflicting event delivery, one persisted booking, provider visibility/claim, and Admin visibility. Python compilation and `git diff --check` passed (Git reported only LF/CRLF normalization notices).
+
+[2026-12-20] - ElevenLabs Configuration and Error Handling Audit
+
+- Changed `backend/config.py` to load the repository-root `.env` by absolute path, independent of the current working directory; process environment values still take precedence.
+- Confirmed `.env.example` includes `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, and `ELEVENLABS_MODEL_ID=eleven_multilingual_v2`. `.gitignore` excludes `.env`, `instance/audio_cache/`, and `frontend/static/audio/ivr/`.
+- Consolidated TTS HTTP handling in `backend/services/voice_audio.py`: correct `xi-api-key` header, ElevenLabs text-to-speech endpoint, MP3 output, bounded timeout/retry, and safe messages for 401/403, 429, rejected requests, empty audio, and network failures. Cache and static output directories are created when needed.
+- Updated the readout route and client to expose the helpful fallback message while preserving browser-speech fallback; the IVR generation CLI reports credential/API failures safely.
+- Added tests for environment example/config path, cache reuse and request headers, missing credentials, invalid key, rate limiting, and unreachable API. Live generation command (with user-configured credentials): `python backend/scripts/generate_ivr_audio.py --language en --prompt welcome`.
+- Changed files: `.env.example`, `.gitignore`, `README.md`, `backend/config.py`, `backend/services/voice_audio.py`, `backend/routes/user_portal.py`, `backend/routes/webhooks.py`, `backend/scripts/generate_ivr_audio.py`, `frontend/static/js/booking_readout.js`, `backend/tests/test_booking_flows.py`, `docs/tasks.md`, and `docs/updates.md`.
+- Verification: all 30 automated tests passed; Python compilation, IVR CLI help, booking readout JavaScript syntax, `.env`/cache ignore checks, and `git diff --check` passed. `.env` is ignored and is not tracked.
+
+[2026-12-20] - Authenticated Gnani Intake Normalization
+
+- Audited Gnani references: `GNANI_WEBHOOK_SECRET` is loaded from the root `.env` through `backend/config.py`; no Gnani secret is embedded in source. Added `GNANI_WEBHOOK_DEV_BYPASS=false` to `.env.example`. With a configured secret the webhook accepts a matching Bearer token, `X-Webhook-Token`, or `X-Gnani-Signature` HMAC-SHA256 signature. With no secret it returns 503 unless the bypass is explicitly enabled and the app is in testing/debug/demo mode.
+- Kept `POST /webhooks/gnani-call` and added `POST /webhooks/gnani/call-status`. Both normalize Gnani call/session/event IDs, language aliases, caller phone aliases, transcript, district/location, and hospital preference into `process_gnani_call()`. Outbound `from_number` is never used as the patient phone. Disconnect/incomplete intake creates a ten-minute `pending_claim` request when a patient phone is supplied.
+- Booking and candidate rows are committed by the shared writer before ElevenLabs synthesis starts. Existing cached MP3, bounded timeout/retry, text fallback, and call diagnostics remain intact. The LLM/Gemini-compatible fallback configuration and user voice-assist flow were not changed.
+- Changed files: `.env.example`, `README.md`, `backend/config.py`, `backend/routes/webhooks.py`, `backend/tests/test_booking_flows.py`, `docs/updates.md`, and `docs/tasks.md`.
+- Verification: `python -m unittest backend.tests.test_booking_flows` passed (28 tests), including alias normalization, duplicate delivery, invalid auth, HMAC auth, and provider dashboard visibility.

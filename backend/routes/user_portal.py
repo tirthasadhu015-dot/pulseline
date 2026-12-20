@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import json
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -17,6 +16,8 @@ from ..security import csrf_token, validate_csrf
 from ..services.gnani_webhook import process_gnani_call
 from ..services.health_requests import create_health_request, expire_pending_requests
 from ..services.routing import geocode_address, rank_facilities
+from ..services.voice_audio import VoiceAudioError, get_or_create_readout
+from pathlib import Path
 
 user_bp = Blueprint("user_portal", __name__, url_prefix="/user")
 SUPPORTED_LANGUAGES = {"bn", "hi", "en"}
@@ -227,9 +228,107 @@ def create_health_request_route():
     except ValueError as error:
         return jsonify(error=str(error)), 400
     destination = url_for("health_request_page", request_id=result["booking_id"])
+    owned_ids = session.get("health_request_ids", [])
+    if not isinstance(owned_ids, list):
+        owned_ids = []
+    session["health_request_ids"] = (owned_ids + [result["booking_id"]])[-50:]
     if request.is_json or request.accept_mimetypes.best == "application/json":
         return jsonify(**result, redirect_url=destination, expires_in=600), 201
     return redirect(destination, code=303)
+
+
+@user_bp.get("/api/voice/tts")
+def booking_voice_readout():
+    booking_id = request.args.get("booking_id", type=int)
+    language = request.args.get("lang", "", type=str).strip().lower()
+    if not booking_id or language not in SUPPORTED_LANGUAGES:
+        return jsonify(available=False, fallback="browser_speech", error="invalid request"), 400
+
+    booking = get_db().execute(
+        """SELECT b.id, b.language, b.patient_name, b.location_text, b.request_status,
+                  b.status, h.name AS hospital_name, h.address AS hospital_address,
+                  h.tier AS hospital_tier
+           FROM bookings b LEFT JOIN hospitals h ON h.id = b.active_hospital_id
+           WHERE b.id = ? AND b.channel = 'web_direct'""",
+        (booking_id,),
+    ).fetchone()
+    if booking is None:
+        return jsonify(available=False, fallback="browser_speech", error="request not found"), 404
+
+    owned_ids = session.get("health_request_ids", [])
+    owns_request = isinstance(owned_ids, list) and booking_id in owned_ids
+    provider_owns_offer = False
+    if session.get("account_type") == "provider":
+        provider = get_db().execute(
+            "SELECT id, verification_status FROM providers WHERE id = ?",
+            (session.get("account_id"),),
+        ).fetchone()
+        if provider and provider["verification_status"] == "approved":
+            provider_owns_offer = get_db().execute(
+                """SELECT 1 FROM booking_candidates bc JOIN hospitals h ON h.id = bc.hospital_id
+                   WHERE bc.booking_id = ? AND h.is_active = 1
+                     AND (h.provider_id = ? OR (h.provider_id IS NULL AND
+                          lower(trim(h.name)) = lower(trim((SELECT facility_name FROM providers WHERE id = ?)))))
+                     AND (bc.status IN ('offered', 'claimed') OR bc.completed_at IS NOT NULL)
+                   LIMIT 1""",
+                (booking_id, provider["id"], provider["id"]),
+            ).fetchone() is not None
+    if not owns_request and not provider_owns_offer:
+        return jsonify(available=False, fallback="browser_speech", error="not authorized"), 403
+
+    effective_language = language
+    status = booking["request_status"] or "pending_claim"
+    localized = {
+        "en": {"pending_claim": "Under review. Your request is waiting for a nearby facility.", "claimed": "Approved by", "passed": "Your request was passed to the next facility.", "expired": "This request has expired.", "completed": "The request is complete."},
+        "bn": {"pending_claim": "আপনার অনুরোধ পর্যালোচনাধীন। কাছের স্বাস্থ্যকেন্দ্রের উত্তরের অপেক্ষায় আছে।", "claimed": "আপনার অনুরোধ গ্রহণ করেছে", "passed": "আপনার অনুরোধটি পরের স্বাস্থ্যকেন্দ্রে পাঠানো হয়েছে।", "expired": "এই অনুরোধের সময় শেষ হয়েছে।", "completed": "আপনার অনুরোধটি সম্পন্ন হয়েছে।"},
+        "hi": {"pending_claim": "आपका अनुरोध समीक्षा में है। पास के स्वास्थ्य केंद्र के जवाब की प्रतीक्षा है।", "claimed": "आपका अनुरोध स्वीकार किया है", "passed": "आपका अनुरोध अगले स्वास्थ्य केंद्र को भेजा गया है।", "expired": "इस अनुरोध का समय समाप्त हो गया है।", "completed": "आपका अनुरोध पूरा हो गया है।"},
+    }
+    parts = [f"Booking {booking_id}."]
+    message = localized[effective_language].get(status, localized[effective_language]["pending_claim"])
+    if status in {"claimed", "completed"} and booking["hospital_name"]:
+        parts.extend([message, booking["hospital_name"]])
+        if booking["hospital_address"]:
+            parts.append(booking["hospital_address"])
+    else:
+        parts.append(message)
+    readout_text = " ".join(parts)
+
+    api_key = current_app.config.get("ELEVENLABS_API_KEY", "")
+    voice_id = current_app.config.get("ELEVENLABS_VOICE_ID", "")
+    if not api_key or not voice_id:
+        return jsonify(
+            available=False, fallback="browser_speech", fallback_reason="missing_credentials",
+            message="ElevenLabs audio is not configured. Use device speech or read the text below.",
+            text=readout_text,
+        ), 200
+    try:
+        audio_path, _created = get_or_create_readout(
+            readout_text,
+            effective_language,
+            api_key=api_key,
+            voice_id=voice_id,
+            cache_dir=Path(current_app.instance_path) / "audio_cache",
+            model_id=current_app.config.get("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2"),
+            output_format=current_app.config.get("ELEVENLABS_OUTPUT_FORMAT", "mp3_44100_128"),
+        )
+    except VoiceAudioError as error:
+        return jsonify(
+            available=False, fallback="browser_speech", fallback_reason=error.reason,
+            message=error.safe_message, text=readout_text,
+        ), 200
+    except Exception:
+        return jsonify(
+            available=False, fallback="browser_speech", fallback_reason="tts_unavailable",
+            message="Audio could not be prepared. Use device speech or read the text below.",
+            text=readout_text,
+        ), 200
+    return current_app.response_class(
+        audio_path.read_bytes(), mimetype="audio/mpeg",
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "X-Readout-Text": quote(readout_text, safe=""),
+        },
+    )
 
 
 def health_request_page(request_id: int):

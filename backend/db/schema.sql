@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS calls (
         preferred_tier IS NULL OR preferred_tier IN ('affordable', 'government', 'private')
     ),
     status TEXT NOT NULL DEFAULT 'received',
+    voice_provider TEXT,
+    tts_status TEXT,
+    audio_cache_hit INTEGER CHECK (audio_cache_hit IS NULL OR audio_cache_hit IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -114,6 +117,21 @@ CREATE TABLE IF NOT EXISTS booking_candidates (
     PRIMARY KEY (booking_id, hospital_id),
     UNIQUE (booking_id, position)
 );
+
+CREATE TABLE IF NOT EXISTS voice_handoff_events (
+    event_id TEXT PRIMARY KEY,
+    call_sid TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    booking_id INTEGER REFERENCES bookings(id),
+    processing_status TEXT NOT NULL DEFAULT 'received'
+        CHECK (processing_status IN ('received', 'processed')),
+    callback_summary TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_voice_handoff_call_sid
+    ON voice_handoff_events(call_sid, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_hospitals_active_tier
     ON hospitals(is_active, tier);

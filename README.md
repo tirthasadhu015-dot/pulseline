@@ -66,6 +66,8 @@ Voice webhook retries are idempotent by `call_id`. `patient_phone` is the patien
 - User registration and login.
 - Location and symptom-based facility discovery and comparison.
 - Web health request creation, callback request endpoint, and live request tracker.
+- Optional ElevenLabs Listen readout for booking status pages, with private MP3 caching and browser speech fallback.
+- Optional pre-generated Bengali, Hindi, and English IVR prompts for welcome, language selection, booking confirmation, and retry states.
 - Provider registration, admin approval, and role-protected provider dashboard.
 - Shared web and voice booking queue with claim, pass/escalation, and completion actions.
 - Gnani AI webhook endpoint at `POST /webhooks/gnani-call`.
@@ -163,13 +165,27 @@ The seeder uses the same `DATABASE_PATH` setting as the app and avoids inserting
 | `SESSION_COOKIE_SECURE` | No | `false` for local/LAN HTTP; set `true` when served over HTTPS. |
 | `ADMIN_USERNAME` | Yes for admin use | Administrator login name. |
 | `ADMIN_PASSWORD` | Yes for admin use | Administrator password. Use a strong value. |
-| `GNANI_WEBHOOK_SECRET` | Integration-specific | Optional Bearer token expected by the webhook route when configured. |
+| `GNANI_WEBHOOK_SECRET` | Required for deployed Gnani intake | Bearer token, `X-Webhook-Token`, or HMAC key for `X-Gnani-Signature: sha256=<hex HMAC of raw JSON body>`. If unset, intake is closed unless the explicitly enabled development/demo bypass applies. |
+| `GNANI_WEBHOOK_DEV_BYPASS` | No (`false`) | Allows unauthenticated webhook calls only when also running with Flask testing/debug or `DEMO_MODE=true`. Keep disabled for deployment. |
+| `ELEVENLABS_WEBHOOK_SECRET` | Required for handoff webhook | Bearer token or `X-Webhook-Token` value accepted by the ElevenLabs call-status webhook. The endpoint is disabled when unset. |
+| `ELEVENLABS_API_KEY` | No | Optional ElevenLabs credential used only for uncached readout generation and IVR asset generation. |
+| `ELEVENLABS_VOICE_ID` | No | ElevenLabs voice used by optional audio features. |
+| `ELEVENLABS_MODEL_ID` | No | TTS model; defaults to `eleven_multilingual_v2`. |
+| `ELEVENLABS_OUTPUT_FORMAT` | No | MP3 output format; defaults to `mp3_44100_128`. |
 | `PILOT_HELPLINE` | No | Pilot number displayed in the user portal. The UI labels it as mapping to a future dedicated 1800 toll-free line. |
 | `LLM_FALLBACK_URL` | No | Optional HTTPS JSON endpoint for the stage-demo voice fallback. |
 | `LLM_FALLBACK_API_KEY` | No | Optional Bearer credential for the fallback endpoint. |
 | `DEMO_MODE` | No | Set `true` to show the provider-side sample request helper. Keep disabled outside demos unless needed. |
 
 `.env.example` contains development placeholders. Do not use those placeholders as production secrets.
+
+To pre-generate the four IVR prompt types in all three languages, set `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` in `.env`, then run:
+
+```bash
+python backend/scripts/generate_ivr_audio.py
+```
+
+Use `--language en` or `--prompt welcome` to generate a subset. Files are written under `frontend/static/audio/ivr/<lang>/`; unchanged text and synthesis settings reuse the existing file. The tracker Listen feature stores request-specific audio in `instance/audio_cache/` and falls back to browser speech when ElevenLabs is not configured or unavailable.
 
 ## Main routes
 
@@ -185,6 +201,7 @@ The seeder uses the same `DATABASE_PATH` setting as the app and avoids inserting
 | `GET /api/requests/<id>/status` | Current request status for tracker polling |
 | `POST /user/api/call-request` | Web callback request flow |
 | `POST /webhooks/gnani-call` | Gnani AI call result ingestion |
+| `POST /webhooks/elevenlabs/call-status` | Authenticated disconnect/incomplete-intake handoff into the provider queue |
 | `GET /provider/dashboard` | Approved provider live queue |
 | `GET /provider/api/queue-fragment` | Provider queue refresh fragment |
 | `POST /provider/api/bookings/<id>/claim` | Claim active offer |
@@ -194,7 +211,7 @@ The seeder uses the same `DATABASE_PATH` setting as the app and avoids inserting
 | `GET /admin/dashboard` | Provider verification and tier audit portal |
 | `POST /api/providers/<id>/verify` | Verify or reject a provider |
 
-POST requests require the form CSRF token or the supported `X-CSRF-Token` header. The webhook can also enforce `GNANI_WEBHOOK_SECRET` when configured.
+POST requests require the form CSRF token or the supported `X-CSRF-Token` header. Gnani webhook requests require the configured `GNANI_WEBHOOK_SECRET` in production.
 
 ## Facility data and tier rules
 

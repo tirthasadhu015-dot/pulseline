@@ -37,6 +37,9 @@ def init_db() -> None:
         ("language", "TEXT"),
         ("symptoms", "TEXT"),
         ("location_text", "TEXT"),
+        ("voice_provider", "TEXT"),
+        ("tts_status", "TEXT"),
+        ("audio_cache_hit", "INTEGER"),
     ):
         if column not in call_columns:
             connection.execute(f"ALTER TABLE calls ADD COLUMN {column} {declaration}")

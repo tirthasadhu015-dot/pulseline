@@ -23,6 +23,27 @@
       <article class="admin-card"><h2>Claimed bookings</h2><p>{{ metrics.claimed }}</p></article>
     </section>
 
+    <section aria-labelledby="incoming-calls-title">
+      <h2 id="incoming-calls-title">Incoming and unclaimed requests</h2>
+      {% for booking in incoming_bookings %}
+        <article class="admin-card">
+          <header>
+            <h3>Booking #{{ booking['id'] }} · {{ booking['patient_name'] or 'Caller' }}</h3>
+            <span class="status-badge status-pending_claim">Under review</span>
+          </header>
+          <p><strong>Patient phone:</strong> {{ booking['patient_phone'] }}</p>
+          <p><strong>Channel / language:</strong> {{ booking['channel'] }} / {{ booking['language']|upper }}</p>
+          <p><strong>Symptoms:</strong> {{ booking['symptoms'] or 'Not provided' }}</p>
+          <p><strong>Location:</strong> {{ booking['location_text'] or 'Not provided' }}</p>
+          <p><strong>Current facility:</strong> {{ booking['hospital_name'] or 'Routing pending' }}</p>
+          {% if booking['handoff_event'] %}<p><strong>Voice event:</strong> {{ booking['handoff_event']|replace('_', ' ')|title }}</p>{% endif %}
+          <p class="muted">{{ booking['created_at'] }}</p>
+        </article>
+      {% else %}
+        <p>No incoming requests require review.</p>
+      {% endfor %}
+    </section>
+
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}<p role="status" class="flash-{{ category }}">{{ message }}</p>{% endfor %}
     {% endwith %}

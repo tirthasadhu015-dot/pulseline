@@ -62,6 +62,20 @@ Webhook Ingestion
 
 Gnani AI posts structured call outcomes to POST /webhooks/gnani-call with strict idempotency on call_id.
 
+Hybrid Voice Output
+
+Gnani AI remains responsible for telephony, caller interaction, and speech-to-text. The webhook validates the extracted fields and calls the same `process_gnani_call()` service used by the existing booking flow. That service commits the call, booking, and candidate queue before the webhook attempts any TTS request.
+
+After commit, the webhook prepares a short localized confirmation or no-booking/disconnect reply in Bengali, Hindi, or English. If ElevenLabs credentials are configured, it synthesizes the reply with a short timeout and at most one retry. MP3 bytes are cached under `instance/audio_cache/`, keyed by SHA-256 of normalized text, language, and voice ID. The webhook response carries the reply text and optional base64 audio; if TTS is absent or fails, the short reply text is returned as the fallback. TTS latency therefore cannot hold the SQLite booking transaction or alter the server-created ten-minute expiry timestamp.
+
+Each call records `voice_provider`, `tts_status`, and `audio_cache_hit` after the booking transaction finishes. These fields contain provider/status metadata only and never credentials. Duplicate `call_id` webhooks return the original booking result without repeating synthesis.
+
+Optional ElevenLabs Call-Status Handoff
+
+`POST /webhooks/elevenlabs/call-status` accepts authenticated `call_disconnected`, `disconnected`, `incomplete`, `intake_incomplete`, and `no_answer` events. `ELEVENLABS_WEBHOOK_SECRET` is required; requests may provide it as a Bearer token or `X-Webhook-Token`. `event_id` (or `id`) is the unique event key, with a deterministic `call_sid:event_type` fallback. `call_sid` identifies the call. The endpoint requires the patient's real `patient_phone`; it never substitutes `from_number`.
+
+The handler reserves the event key in `voice_handoff_events`, then reuses `process_gnani_call()` with `channel='voice'`, `seat_confirmed='yes'`, and `request_status='pending_claim'`. It supplies a ten-minute expiry and lets the existing router create the active offer and waiting candidates. A disconnect/incomplete event therefore appears as Under Review in the Provider Portal and in the Admin Portal's incoming request list. Booking persistence remains idempotent through the existing unique call ID, while the event table independently deduplicates retries by event ID. Event reservation and completion updates use SQLite transactions; a retry can resume an event left in `received` state after an interrupted request.
+
 4. Routing & Priority Engine
 
 User Choice First: If preferred_tier is explicitly selected by the caller or web user, filter and rank matching facilities by distance (Haversine formula over geocoded coordinates via Nominatim/OpenStreetMap) first.
@@ -94,6 +108,8 @@ users: id, name, phone, email, preferred_lang, password_hash, created_at
 
 providers: id, facility_name, role (hospital | doctor | nursing_home), facility_type (affordable | government | private), commission_rate (0.0 for government, 1.0–2.0 for private), lat, lng, username, password_hash, verified, created_at
 
+calls: call_id (PRIMARY KEY), channel, patient_phone, from_number, language, symptoms, location_text, status, voice_provider, tts_status, audio_cache_hit, created_at
+
 bookings: id, call_id (UNIQUE), channel (voice | web_direct | demo; legacy tollfree_forwarded/web_call_request values remain accepted), patient_name, patient_phone, language, location_text, symptoms, preferred_tier, active_hospital_id, expires_at, request_status (pending_claim | claimed | passed | expired | completed), status (offered | claimed | exhausted), created_at
 
 asha_workers (future): id, name, phone, block_code, assigned_provider_id, active
@@ -111,6 +127,7 @@ POST /api/health-requests — Web-direct health request into the shared booking 
 GET /requests/<id>, GET /api/requests/<id>/status — Ten-minute live health request tracker
 
 POST /webhooks/gnani-call — Idempotent Gnani AI call completion webhook
+POST /webhooks/elevenlabs/call-status — Authenticated disconnect/incomplete-intake handoff
 
 GET /provider/dashboard, POST /api/bookings/<id>/claim, POST /api/bookings/<id>/pass — Provider verification queue
 
